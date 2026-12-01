@@ -24,6 +24,9 @@ const STORM_MANA_COST = 100;
 const REPAIR_GOLD_COST = 100;
 const REPAIR_HP_GAIN = 100;
 const MAX_CANNONS_PER_SUBJECT = 5;
+const MANA_GOLD_COST = 50;
+const MANA_GAIN = 25;
+const MANA_CAP = 100;
 const STANDARD_SUBJECTS = new Set(["maths", "science", "grammar", "gk"]);
 
 const BASE_TOWER_SPECS = {
@@ -211,6 +214,69 @@ function getDeployedCountForSubject(subjectKey) {
 
 function isExtraSubjectCannon(subjectKey) {
   return !STANDARD_SUBJECTS.has(subjectKey);
+}
+
+// Flyers can only be hit by Science (chain zap) and the Ultimate Storm
+function canHitDemon(subjectKey, d) {
+  return !d.isFlyer || subjectKey === "science";
+}
+
+function damageDemon(d, dmg) {
+  if (d.shield > 0) {
+    const absorbed = Math.min(d.shield, dmg);
+    d.shield -= absorbed;
+    dmg -= absorbed;
+    if (d.shield <= 0) {
+      d.shield = 0;
+      spawnBurst(d.x, d.y, "#93c5fd", 16);
+      spawnPopup(d.x, d.y - 30, "SHIELD BROKEN!", "#93c5fd");
+    }
+  }
+  d.hp -= dmg;
+}
+
+function applyEnemyKind(e, kind) {
+  if (kind === "scout") {
+    e.hp = e.maxHp = Math.max(12, Math.round(e.hp * 0.55));
+    e.speed = Math.min(155, e.speed * 1.65);
+    e.castleDamage = Math.max(6, Math.round(e.castleDamage * 0.7));
+    e.goldReward = Math.max(5, e.goldReward - 2);
+  } else if (kind === "brute") {
+    e.hp = e.maxHp = Math.round(e.hp * 1.15);
+    e.shield = e.maxShield = Math.round(e.hp * 0.6);
+    e.speed = e.speed * 0.72;
+    e.goldReward += 5;
+    e.scoreReward += 15;
+    e.castleDamage += 6;
+  } else if (kind === "flyer") {
+    e.hp = e.maxHp = Math.round(e.hp * 0.7);
+    e.speed = e.speed * 1.1;
+    e.goldReward += 4;
+    e.scoreReward += 10;
+  }
+  e.kind = kind;
+  e.isFlyer = kind === "flyer";
+  e.isScout = kind === "scout" || Boolean(e.isScout);
+  e.isBrute = kind === "brute";
+  return e;
+}
+
+function pickEnemyKind(i, wave) {
+  const flyersAllowed = Boolean(state.activeTowers.science);
+  if (wave <= 2) {
+    const pattern = ["normal", "scout", "normal", "brute", "scout", flyersAllowed ? "flyer" : "normal"];
+    return pattern[i % pattern.length];
+  }
+  if (i % 6 === 5 && flyersAllowed) return "flyer";
+  if (i % 5 === 3) return "brute";
+  if (i % 4 === 1) return "scout";
+  return "normal";
+}
+
+function padHitRadius() {
+  const rect = canvas.getBoundingClientRect();
+  const scale = canvas.width / (rect.width || canvas.width);
+  return Math.min(60, Math.max(28, 22 * scale));
 }
 
 function getMaxTowerLevel(subjectKey) {
@@ -589,8 +655,8 @@ function enterArena() {
   const isTest90 = state.mode === "test90";
   document.getElementById("hudTimerChip").style.display = isTest90 ? "flex" : "none";
   document.getElementById("arenaHintText").innerHTML = isTest90
-    ? `<strong>90s Test Mode:</strong> Max <strong>${MAX_CANNONS_PER_SUBJECT}/subject</strong> across <strong>8 pads</strong> • Subject cannons unlock <strong>Lv. 4–5</strong> in Endless • <strong>100g → +100 HP</strong>!`
-    : `Max <strong>${MAX_CANNONS_PER_SUBJECT} cannons/subject</strong> across <strong>8 pads</strong> • Subject cannons unlock <strong>Lv. 4–5</strong> in Endless Mode • <strong>100g → +100 HP</strong>!`;
+    ? `<strong>90s Test Mode:</strong> Max <strong>${MAX_CANNONS_PER_SUBJECT}/subject</strong> across <strong>8 pads</strong> • <strong>100g → +100 HP</strong> • <strong>50g → +25 Mana</strong> • Flyers: only Science &amp; Storm hit them!`
+    : `Max <strong>${MAX_CANNONS_PER_SUBJECT} cannons/subject</strong> across <strong>8 pads</strong> • <strong>100g → +100 HP</strong> • <strong>50g → +25 Mana</strong> • Flyers: only Science &amp; Storm hit them!`;
 
   buildClassTowerDeck(state.user.classNum);
   resetMatch(false);
@@ -674,6 +740,25 @@ function handleRepairCastleHp() {
   AudioCue.build();
   spawnBurst(802, 222, "#4ade80", 16);
   spawnPopup(795, 175, `+${REPAIR_HP_GAIN} HP (-${REPAIR_GOLD_COST}g)`, "#4ade80");
+  refreshHud(true);
+}
+
+function handleBuyMana() {
+  if (state.modalOpen || state.submittingScore) return;
+  if (state.mana >= MANA_CAP) {
+    spawnPopup(780, 140, "MANA FULL!", "#c4b5fd");
+    return;
+  }
+  if (state.gold < MANA_GOLD_COST) {
+    spawnPopup(780, 140, `Need ${MANA_GOLD_COST}g!`, "#fb7185");
+    return;
+  }
+  const gain = Math.min(MANA_GAIN, MANA_CAP - state.mana);
+  state.gold -= MANA_GOLD_COST;
+  state.mana += gain;
+  AudioCue.build();
+  spawnBurst(830, 150, "#a5b4fc", 18);
+  spawnPopup(780, 140, `+${gain} mana`, "#c4b5fd", 16);
   refreshHud(true);
 }
 
@@ -795,14 +880,15 @@ function renderPromptBody() {
 }
 
 function triggerTest90QuizStrike(swift) {
-  if (state.mode !== "test90" || state.demons.length === 0) return;
+  const grounded = state.demons.filter(d => !d.isFlyer);
+  if (state.mode !== "test90" || grounded.length === 0) return;
 
-  const target = state.demons.reduce((best, cur) =>
+  const target = grounded.reduce((best, cur) =>
     (cur.wpIndex > best.wpIndex || (cur.wpIndex === best.wpIndex && cur.hp > best.hp)) ? cur : best
-  , state.demons[0]);
+  , grounded[0]);
 
   const strikeDmg = swift ? 38 : 24;
-  target.hp -= strikeDmg;
+  damageDemon(target, strikeDmg);
   target.hitFlash = 0.22;
 
   AudioCue.strike();
@@ -817,9 +903,9 @@ function triggerTest90QuizStrike(swift) {
   spawnBurst(target.x, target.y, swift ? "#fde047" : "#38bdf8", 16);
   spawnPopup(target.x, target.y - 20, `⚡ QUIZ STRIKE -${strikeDmg}!`, swift ? "#fde047" : "#38bdf8");
 
-  state.demons.forEach(other => {
+  grounded.forEach(other => {
     if (other !== target && Math.hypot(other.x - target.x, other.y - target.y) <= 65) {
-      other.hp -= Math.round(strikeDmg * 0.45);
+      damageDemon(other, Math.round(strikeDmg * 0.45));
       other.hitFlash = 0.14;
     }
   });
@@ -859,7 +945,9 @@ function resolveQuestion(choiceIdx) {
 
     const pts = fastAnswer ? 40 : 25;
     state.score += pts;
-    state.mana = Math.min(100, state.mana + (fastAnswer ? 16 : 10));
+    const manaBefore = state.mana;
+    state.mana = Math.min(MANA_CAP, state.mana + (fastAnswer ? 16 : 10));
+    if (state.mana > manaBefore) spawnPopup(780, 140, `+${state.mana - manaBefore} mana`, "#c4b5fd", 16);
 
     const strikeNote = (state.mode === "test90" && state.demons.length > 0)
       ? ` • Quiz Strike fired!`
@@ -914,8 +1002,8 @@ function spawnBurst(x, y, color, count = 10) {
   }
 }
 
-function spawnPopup(x, y, text, color = "#fde047") {
-  state.popups.push({ x, y, text, color, life: 0.95 });
+function spawnPopup(x, y, text, color = "#fde047", size = 13) {
+  state.popups.push({ x, y, text, color, size, life: 1.1, maxLife: 1.1 });
 }
 
 function beginWave() {
@@ -947,7 +1035,7 @@ function beginWave() {
     state.spawnDelay = 0.35;
   } else if (!isTest90 && !state.endless && state.wave === 2) {
     for (let i = 0; i < 6; i++) {
-      state.spawnQueue.push({
+      state.spawnQueue.push(applyEnemyKind({
         hp: 40,
         maxHp: 40,
         speed: 34,
@@ -957,7 +1045,7 @@ function beginWave() {
         isBoss: false,
         isScout: false,
         path: activePath
-      });
+      }, pickEnemyKind(i, 2)));
     }
     state.spawnDelay = 0.3;
   } else {
@@ -979,7 +1067,7 @@ function beginWave() {
         ? Math.min(64, (isTest90 ? 33 : 28) + powerScale * 2.8)
         : Math.min(115, (isTest90 ? 38 : 30) + powerScale * 5.2);
 
-      state.spawnQueue.push({
+      const foe = {
         hp,
         maxHp: hp,
         speed,
@@ -989,7 +1077,8 @@ function beginWave() {
         isBoss: boss || miniGuard,
         isScout: false,
         path: activePath
-      });
+      };
+      state.spawnQueue.push(isBossWave ? foe : applyEnemyKind(foe, pickEnemyKind(i, state.wave)));
     }
     state.spawnDelay = 0.25;
   }
@@ -1000,15 +1089,43 @@ function beginWave() {
 function buildSkyLightningBolt(targetX, targetY) {
   const startX = targetX + (Math.random() - 0.5) * 90;
   const pts = [{ x: startX, y: 0 }];
-  const segments = 6;
+  const segments = 9;
   for (let s = 1; s < segments; s++) {
     const t = s / segments;
-    const bx = startX + (targetX - startX) * t + (Math.random() - 0.5) * 34;
+    const bx = startX + (targetX - startX) * t + (Math.random() - 0.5) * 40;
     const by = targetY * t;
     pts.push({ x: bx, y: by });
   }
   pts.push({ x: targetX, y: targetY });
   return pts;
+}
+
+function buildBoltBranches(points) {
+  const branches = [];
+  for (let i = 2; i < points.length - 2; i += 2) {
+    if (Math.random() < 0.6) {
+      const p = points[i];
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      branches.push([
+        p,
+        { x: p.x + dir * (14 + Math.random() * 18), y: p.y + 14 + Math.random() * 12 },
+        { x: p.x + dir * (26 + Math.random() * 22), y: p.y + 30 + Math.random() * 16 }
+      ]);
+    }
+  }
+  return branches;
+}
+
+function pushStormBolt(x, y, color) {
+  const points = buildSkyLightningBolt(x, y);
+  state.stormEffects.push({
+    type: "bolt",
+    points,
+    branches: buildBoltBranches(points),
+    life: 0.7,
+    maxLife: 0.7,
+    color
+  });
 }
 
 function triggerUltimateStorm() {
@@ -1022,8 +1139,8 @@ function triggerUltimateStorm() {
     onSuccess: () => {
       if (state.mana < STORM_MANA_COST) return;
       state.mana -= STORM_MANA_COST;
-      state.screenShake = 0.65;
-      state.stormFlash = 0.55;
+      state.screenShake = 1.0;
+      state.stormFlash = 0.8;
       AudioCue.storm();
 
       state.stormEffects.push({
@@ -1031,25 +1148,22 @@ function triggerUltimateStorm() {
         x: 440,
         y: 225,
         radius: 18,
-        maxRadius: 460,
-        life: 0.65,
-        maxLife: 0.65,
+        maxRadius: 520,
+        life: 0.8,
+        maxLife: 0.8,
         color: "#e879f9"
+      });
+      [120, 330, 560, 760].forEach((bx, idx) => {
+        pushStormBolt(bx + (Math.random() - 0.5) * 60, 200 + Math.random() * 200, idx % 2 === 0 ? "#a5f3fc" : "#f0abfc");
       });
 
       state.demons.forEach((d, idx) => {
         const dmg = d.isBoss ? 72 : 95;
-        d.hp -= dmg;
+        damageDemon(d, dmg);
         d.hitFlash = 0.28;
         d.freezeTimer = Math.max(d.freezeTimer || 0, 0.75);
 
-        state.stormEffects.push({
-          type: "bolt",
-          points: buildSkyLightningBolt(d.x, d.y),
-          life: 0.55,
-          maxLife: 0.55,
-          color: idx % 2 === 0 ? "#38bdf8" : "#f0abfc"
-        });
+        pushStormBolt(d.x, d.y, idx % 2 === 0 ? "#38bdf8" : "#f0abfc");
         state.stormEffects.push({
           type: "ring",
           x: d.x,
@@ -1066,13 +1180,7 @@ function triggerUltimateStorm() {
 
       if (state.demons.length === 0) {
         [240, 440, 640].forEach((bx, idx) => {
-          state.stormEffects.push({
-            type: "bolt",
-            points: buildSkyLightningBolt(bx, 222),
-            life: 0.55,
-            maxLife: 0.55,
-            color: idx % 2 === 0 ? "#38bdf8" : "#f0abfc"
-          });
+          pushStormBolt(bx, 222, idx % 2 === 0 ? "#38bdf8" : "#f0abfc");
           spawnBurst(bx, 222, "#38bdf8", 18);
         });
       }
@@ -1090,9 +1198,10 @@ function handleBoardClick(evt) {
   const px = (evt.clientX - rect.left) * (canvas.width / rect.width);
   const py = (evt.clientY - rect.top) * (canvas.height / rect.height);
 
+  const hitR = padHitRadius();
   for (let idx = 0; idx < BUILD_PADS.length; idx++) {
     const pad = BUILD_PADS[idx];
-    if (Math.hypot(px - pad.x, py - pad.y) <= 28) {
+    if (Math.hypot(px - pad.x, py - pad.y) <= hitR) {
       const existing = state.towers.find(t => t.padIndex === idx);
 
       if (existing) {
@@ -1218,7 +1327,10 @@ function stepSimulation(dt) {
         slowTimer: 0,
         slowStrength: BASE_TOWER_SPECS.grammar.slowFactor,
         freezeTimer: 0,
-        hitFlash: 0
+        hitFlash: 0,
+        shield: next.shield || 0,
+        maxShield: next.maxShield || 0,
+        flap: Math.random() * Math.PI * 2
       });
       state.spawnDelay = state.mode === "test90"
         ? Math.max(0.35, 0.92 - state.wave * 0.05)
@@ -1235,8 +1347,8 @@ function stepSimulation(dt) {
     if (d.hp <= 0) {
       state.gold += d.goldReward;
       state.score += d.scoreReward;
-      spawnBurst(d.x, d.y, d.isBoss ? "#fb7185" : "#fb923c", d.isBoss ? 22 : 12);
-      spawnPopup(d.x, d.y - 16, `+${d.goldReward}g`, "#fde047");
+      spawnBurst(d.x, d.y, d.isBoss ? "#fb7185" : (d.isFlyer ? "#5eead4" : "#fb923c"), d.isBoss ? 22 : 12);
+      spawnPopup(d.x, d.y - 16, `+${d.goldReward} gold`, "#fde047", 15);
       state.demons.splice(i, 1);
       refreshHud(true);
       continue;
@@ -1277,7 +1389,7 @@ function stepSimulation(dt) {
     t.cooldown -= dt;
     if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 5);
 
-    const foe = state.demons.find(d => Math.hypot(d.x - t.x, d.y - t.y) <= t.range);
+    const foe = state.demons.find(d => canHitDemon(t.subject, d) && Math.hypot(d.x - t.x, d.y - t.y) <= t.range);
     if (foe) {
       t.angle = Math.atan2(foe.y - t.y, foe.x - t.x);
       if (t.cooldown <= 0) {
@@ -1286,7 +1398,7 @@ function stepSimulation(dt) {
         AudioCue.shoot();
 
         if (t.subject === "science" || t.subject === "cs" || isExtraSubjectCannon(t.subject)) {
-          foe.hp -= t.damage;
+          damageDemon(foe, t.damage);
           foe.hitFlash = 0.12;
           spawnBurst(foe.x, foe.y, t.primary, 6);
           state.zapArcs.push({ x1: t.x, y1: t.y, x2: foe.x, y2: foe.y, color: t.primary, life: 0.14 });
@@ -1295,14 +1407,14 @@ function stepSimulation(dt) {
           if (maxChains > 0) {
             const chainRadius = t.level >= 4 ? 120 : 95;
             const chainTargets = state.demons
-              .filter(other => other !== foe && Math.hypot(other.x - foe.x, other.y - foe.y) <= chainRadius)
+              .filter(other => other !== foe && canHitDemon(t.subject, other) && Math.hypot(other.x - foe.x, other.y - foe.y) <= chainRadius)
               .slice(0, maxChains);
 
             let prevPt = foe;
             chainTargets.forEach(neighbor => {
               const chainMult = t.level >= 5 ? 0.85 : (t.level >= 3 ? 0.72 : 0.55);
               const chainDmg = Math.round(t.damage * chainMult);
-              neighbor.hp -= chainDmg;
+              damageDemon(neighbor, chainDmg);
               neighbor.hitFlash = 0.12;
               state.zapArcs.push({
                 x1: prevPt.x, y1: prevPt.y, x2: neighbor.x, y2: neighbor.y, color: t.accent, life: 0.14
@@ -1338,7 +1450,7 @@ function stepSimulation(dt) {
 
     if (dist < 10) {
       AudioCue.hit();
-      p.target.hp -= p.damage;
+      damageDemon(p.target, p.damage);
       p.target.hitFlash = 0.12;
       spawnBurst(p.target.x, p.target.y, p.color, 7);
 
@@ -1346,8 +1458,8 @@ function stepSimulation(dt) {
         const splashRad = p.level >= 3 ? 76 : 56;
         const splashDmg = Math.round(p.damage * (p.level >= 3 ? 0.62 : 0.45));
         state.demons.forEach(other => {
-          if (other !== p.target && Math.hypot(other.x - p.target.x, other.y - p.target.y) <= splashRad) {
-            other.hp -= splashDmg;
+          if (other !== p.target && !other.isFlyer && Math.hypot(other.x - p.target.x, other.y - p.target.y) <= splashRad) {
+            damageDemon(other, splashDmg);
             other.hitFlash = 0.1;
           }
         });
@@ -1549,7 +1661,7 @@ function renderLoop(now) {
 function drawScene() {
   ctx.save();
   if (state.screenShake > 0) {
-    const mag = state.screenShake * 11;
+    const mag = state.screenShake * 16;
     ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
   }
 
@@ -1670,17 +1782,39 @@ function drawScene() {
     ctx.save();
     ctx.globalAlpha = alpha;
     if (ef.type === "bolt" && ef.points?.length) {
+      const flicker = Math.random() < 0.25 ? 0.55 : 1;
+      ctx.globalAlpha = alpha * flicker;
       ctx.shadowColor = ef.color;
-      ctx.shadowBlur = 18;
+      ctx.shadowBlur = 28;
       ctx.strokeStyle = ef.color;
-      ctx.lineWidth = 5;
+      ctx.lineWidth = 9;
       ctx.beginPath();
       ef.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
       ctx.stroke();
 
       ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 3;
       ctx.stroke();
+
+      (ef.branches || []).forEach(br => {
+        ctx.beginPath();
+        br.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.strokeStyle = ef.color;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      });
+
+      const end = ef.points[ef.points.length - 1];
+      const impact = ctx.createRadialGradient(end.x, end.y, 0, end.x, end.y, 34);
+      impact.addColorStop(0, "rgba(255, 255, 255, 0.9)");
+      impact.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = impact;
+      ctx.beginPath();
+      ctx.arc(end.x, end.y, 34, 0, Math.PI * 2);
+      ctx.fill();
     } else if (ef.type === "ring") {
       ctx.strokeStyle = ef.color;
       ctx.lineWidth = 3.5;
@@ -1713,18 +1847,32 @@ function drawScene() {
   ctx.globalAlpha = 1;
 
   if (state.stormFlash > 0) {
-    ctx.fillStyle = `rgba(232, 121, 249, ${(state.stormFlash * 0.42).toFixed(2)})`;
+    // White strike flash first, then a fading violet glow
+    if (state.stormFlash > 0.62) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${((state.stormFlash - 0.62) * 3.2).toFixed(2)})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.fillStyle = `rgba(232, 121, 249, ${Math.min(0.45, state.stormFlash * 0.5).toFixed(2)})`;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
   state.popups.forEach(pop => {
-    ctx.globalAlpha = Math.min(1, pop.life);
-    ctx.fillStyle = "#040914";
-    ctx.font = "900 13px monospace";
+    const maxLife = pop.maxLife || 1;
+    const age = 1 - pop.life / maxLife;
+    const scale = age < 0.15 ? 0.7 + age * 2.6 : 1.09 - Math.min(0.09, (age - 0.15) * 0.3);
+    const size = Math.round((pop.size || 13) * scale);
+    ctx.globalAlpha = Math.max(0, Math.min(1, pop.life * 1.6));
+    ctx.font = `900 ${size}px monospace`;
     ctx.textAlign = "center";
-    ctx.fillText(pop.text, pop.x + 1, pop.y + 1);
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#040914";
+    ctx.strokeText(pop.text, pop.x, pop.y);
+    ctx.shadowColor = pop.color;
+    ctx.shadowBlur = 8;
     ctx.fillStyle = pop.color;
     ctx.fillText(pop.text, pop.x, pop.y);
+    ctx.shadowBlur = 0;
   });
   ctx.globalAlpha = 1;
   ctx.restore();
@@ -1732,68 +1880,163 @@ function drawScene() {
 
 function drawCastleRetro3D(x, y, w, h) {
   ctx.save();
+  const t = state.worldTime;
+  const hpRatio = Math.max(0, Math.min(1, state.hp / 100));
+
   ctx.fillStyle = "rgba(0, 0, 0, 0.56)";
   ctx.beginPath();
-  ctx.ellipse(x + w * 0.5, y + h + 7, w * 0.8, 13, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + w * 0.5, y + h + 7, w * 0.95, 14, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "#091022";
-  ctx.fillRect(x + w - 9, y + 6, 14, h - 6);
+  const stone = (gx, gy, gw, gh) => {
+    const g = ctx.createLinearGradient(gx, gy, gx + gw, gy);
+    g.addColorStop(0, "#3d5aa3");
+    g.addColorStop(0.55, "#22356a");
+    g.addColorStop(1, "#0e1834");
+    return g;
+  };
+  const battlements = (bx, by, bw, count) => {
+    const mw = bw / (count * 2 - 1);
+    for (let i = 0; i < count; i++) {
+      ctx.fillRect(bx + i * mw * 2, by - 7, mw, 7);
+      ctx.strokeRect(bx + i * mw * 2, by - 7, mw, 7);
+    }
+  };
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.2;
 
-  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
-  grad.addColorStop(0, "#375296");
-  grad.addColorStop(0.6, "#1d2f5e");
-  grad.addColorStop(1, "#0d1630");
-  ctx.fillStyle = grad;
+  // Side towers
+  const towerW = 16;
+  [x - 10, x + w - 6].forEach((tx, i) => {
+    const ty = y - 6;
+    const th = h + 6;
+    ctx.fillStyle = stone(tx, ty, towerW, th);
+    ctx.fillRect(tx, ty, towerW, th);
+    ctx.strokeRect(tx, ty, towerW, th);
+    ctx.fillStyle = "#22356a";
+    battlements(tx, ty, towerW, 2);
+    ctx.fillStyle = i === 0 ? "#be123c" : "#7e22ce";
+    ctx.beginPath();
+    ctx.moveTo(tx - 3, ty - 7);
+    ctx.lineTo(tx + towerW / 2, ty - 30);
+    ctx.lineTo(tx + towerW + 3, ty - 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    const glow = 0.55 + 0.45 * Math.sin(t * 3 + i * 1.7);
+    ctx.fillStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
+    ctx.fillRect(tx + 5, ty + 16, 6, 9);
+    ctx.fillRect(tx + 5, ty + 52, 6, 9);
+  });
+
+  // Main keep
+  ctx.fillStyle = stone(x, y, w, h);
   ctx.strokeStyle = "#fbbf24";
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 8);
+  ctx.roundRect(x, y, w, h, 4);
   ctx.fill();
   ctx.stroke();
 
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.2;
+  ctx.fillStyle = "#2d4585";
+  battlements(x + 2, y, w - 4, 4);
+
+  // Brick pattern
   ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
   ctx.lineWidth = 1;
-  for (let rowY = y + 18; rowY < y + h - 8; rowY += 18) {
+  for (let rowY = y + 12, row = 0; rowY < y + h - 4; rowY += 12, row++) {
     ctx.beginPath();
     ctx.moveTo(x + 2, rowY);
     ctx.lineTo(x + w - 2, rowY);
     ctx.stroke();
+    for (let bx = x + (row % 2 ? 8 : 15); bx < x + w - 2; bx += 15) {
+      ctx.beginPath();
+      ctx.moveTo(bx, rowY - 12);
+      ctx.lineTo(bx, rowY);
+      ctx.stroke();
+    }
   }
 
-  for (let by = y + 6; by <= y + h - 20; by += 26) {
-    ctx.fillStyle = "#fbbf24";
-    ctx.fillRect(x - 6, by, 8, 13);
-    ctx.strokeStyle = "#060b18";
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(x - 6, by, 8, 13);
+  // Windows
+  const glow = 0.65 + 0.35 * Math.sin(t * 3.8);
+  ctx.fillStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
+  [x + 13, x + w - 23].forEach(wx => {
+    ctx.beginPath();
+    ctx.moveTo(wx, y + 34);
+    ctx.lineTo(wx, y + 24);
+    ctx.arc(wx + 5, y + 24, 5, Math.PI, 0);
+    ctx.lineTo(wx + 10, y + 34);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // Gate with portcullis
+  const gx = x + w / 2 - 12;
+  const gy = y + h - 34;
+  ctx.fillStyle = "#050913";
+  ctx.beginPath();
+  ctx.moveTo(gx, y + h);
+  ctx.lineTo(gx, gy + 12);
+  ctx.arc(gx + 12, gy + 12, 12, Math.PI, 0);
+  ctx.lineTo(gx + 24, y + h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#fbbf24";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.7)";
+  ctx.lineWidth = 1.2;
+  for (let px = gx + 5; px < gx + 24; px += 5) {
+    ctx.beginPath(); ctx.moveTo(px, gy + 3); ctx.lineTo(px, y + h); ctx.stroke();
+  }
+  for (let py = gy + 10; py < y + h; py += 7) {
+    ctx.beginPath(); ctx.moveTo(gx + 1, py); ctx.lineTo(gx + 23, py); ctx.stroke();
   }
 
-  const waveOffset = Math.sin(state.worldTime * 6.5) * 3.5;
+  // Cracks as HP drops
+  if (hpRatio < 0.7) {
+    ctx.strokeStyle = "rgba(2, 6, 16, 0.85)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y + 44); ctx.lineTo(x + 16, y + 56); ctx.lineTo(x + 12, y + 68);
+    if (hpRatio < 0.4) {
+      ctx.moveTo(x + w - 8, y + 40); ctx.lineTo(x + w - 18, y + 52); ctx.lineTo(x + w - 12, y + 62);
+    }
+    ctx.stroke();
+  }
+
+  // Flag
+  const waveOffset = Math.sin(t * 6.5) * 3.5;
   ctx.strokeStyle = "#f1f5f9";
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(x + w * 0.5, y);
-  ctx.lineTo(x + w * 0.5, y - 17);
+  ctx.moveTo(x + w * 0.5, y - 7);
+  ctx.lineTo(x + w * 0.5, y - 30);
   ctx.stroke();
-
   ctx.fillStyle = "#38bdf8";
   ctx.beginPath();
-  ctx.moveTo(x + w * 0.5, y - 17);
-  ctx.lineTo(x + w * 0.5 + 17, y - 11.5 + waveOffset);
-  ctx.lineTo(x + w * 0.5, y - 6);
+  ctx.moveTo(x + w * 0.5, y - 30);
+  ctx.quadraticCurveTo(x + w * 0.5 + 10, y - 30 + waveOffset, x + w * 0.5 + 20, y - 24 + waveOffset);
+  ctx.quadraticCurveTo(x + w * 0.5 + 10, y - 18 - waveOffset, x + w * 0.5, y - 18);
   ctx.closePath();
   ctx.fill();
 
-  const glow = 0.65 + 0.35 * Math.sin(state.worldTime * 3.8);
-  ctx.fillStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
-  ctx.fillRect(x + 15, y + 22, 10, 14);
-  ctx.fillRect(x + 34, y + 22, 10, 14);
+  // Castle HP bar
+  const barW = w + 12;
+  ctx.fillStyle = "#050914";
+  ctx.fillRect(x - 6, y + h + 12, barW, 6);
+  ctx.fillStyle = hpRatio > 0.5 ? "#22c55e" : (hpRatio > 0.25 ? "#fbbf24" : "#fb7185");
+  ctx.fillRect(x - 6, y + h + 12, barW * hpRatio, 6);
+  ctx.strokeStyle = "rgba(251, 191, 36, 0.6)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x - 6, y + h + 12, barW, 6);
 
   ctx.fillStyle = "#fde047";
-  ctx.font = "900 10px monospace";
+  ctx.font = "900 9px monospace";
   ctx.textAlign = "center";
-  ctx.fillText("CASTLE", x + w * 0.52, y + h * 0.65);
+  ctx.fillText("CASTLE", x + w * 0.5, y + 52);
   ctx.restore();
 }
 
@@ -1883,71 +2126,132 @@ function drawTowerRetro3D(t) {
   ctx.restore();
 }
 
+function drawEnemyBars(d, cx, topY) {
+  const barW = d.isBoss ? 42 : (d.isBrute ? 32 : 26);
+  const barX = cx - barW / 2;
+  const isFrozen = (d.freezeTimer || 0) > 0;
+  let barY = topY - 8;
+
+  ctx.fillStyle = "#050914";
+  ctx.fillRect(barX - 1, barY - 1, barW + 2, 6);
+  ctx.fillStyle = isFrozen ? "#38bdf8" : (d.isBoss ? "#fb7185" : "#22c55e");
+  ctx.fillRect(barX, barY, barW * Math.max(0, d.hp / d.maxHp), 4);
+
+  if (d.maxShield > 0 && d.shield > 0) {
+    barY -= 6;
+    ctx.fillStyle = "#050914";
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillRect(barX, barY, barW * Math.max(0, d.shield / d.maxShield), 3);
+  }
+}
+
+function enemyBodyGradient(d, cx, cy, radius, isFrozen) {
+  const g = ctx.createRadialGradient(cx - radius * 0.35, cy - radius * 0.35, 2, cx, cy, radius);
+  if (d.hitFlash > 0) { g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#fda4af"); }
+  else if (isFrozen) { g.addColorStop(0, "#e0f2fe"); g.addColorStop(1, "#0284c7"); }
+  else if (d.slowTimer > 0) { g.addColorStop(0, "#86efac"); g.addColorStop(1, "#15803d"); }
+  else if (d.isBoss) { g.addColorStop(0, "#fda4af"); g.addColorStop(1, "#9f1239"); }
+  else if (d.isFlyer) { g.addColorStop(0, "#99f6e4"); g.addColorStop(1, "#0f766e"); }
+  else if (d.isBrute) { g.addColorStop(0, "#cbd5e1"); g.addColorStop(1, "#475569"); }
+  else if (d.isScout) { g.addColorStop(0, "#fde047"); g.addColorStop(1, "#b45309"); }
+  else { g.addColorStop(0, "#fdba74"); g.addColorStop(1, "#c2410c"); }
+  return g;
+}
+
 function drawDemonRetro3D(d) {
   const isFrozen = (d.freezeTimer || 0) > 0;
   const bob = isFrozen ? 0 : Math.sin(state.worldTime * 8.5 + d.x * 0.04) * 2.5;
-  const radius = d.isBoss ? 21 : (d.isScout ? 14 : 13);
-  const cy = d.y + bob;
+  const radius = d.isBoss ? 21 : (d.isBrute ? 16 : (d.isScout ? 11 : 13));
+  const lift = d.isFlyer ? 22 : 0;
+  const cx = d.x;
+  const cy = d.y + bob - lift;
 
   ctx.save();
-  ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+  // Ground shadow (smaller and fainter for flyers)
+  ctx.fillStyle = d.isFlyer ? "rgba(0, 0, 0, 0.32)" : "rgba(0, 0, 0, 0.5)";
   ctx.beginPath();
-  ctx.ellipse(d.x, d.y + radius + 3, radius * 0.95, radius * 0.42, 0, 0, Math.PI * 2);
+  ctx.ellipse(d.x, d.y + radius + 3, radius * (d.isFlyer ? 0.7 : 0.95), radius * 0.38, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = isFrozen ? "#bae6fd" : "#fca5a5";
-  ctx.beginPath();
-  ctx.moveTo(d.x - 7, cy - radius + 3);
-  ctx.lineTo(d.x - 11, cy - radius - 7);
-  ctx.lineTo(d.x - 2, cy - radius + 1);
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(d.x + 7, cy - radius + 3);
-  ctx.lineTo(d.x + 11, cy - radius - 7);
-  ctx.lineTo(d.x + 2, cy - radius + 1);
-  ctx.fill();
-
-  const bodyGrad = ctx.createRadialGradient(d.x - radius * 0.35, cy - radius * 0.35, 2, d.x, cy, radius);
-  if (d.hitFlash > 0) {
-    bodyGrad.addColorStop(0, "#ffffff");
-    bodyGrad.addColorStop(1, "#fda4af");
-  } else if (isFrozen) {
-    bodyGrad.addColorStop(0, "#e0f2fe");
-    bodyGrad.addColorStop(1, "#0284c7");
-  } else if (d.slowTimer > 0) {
-    bodyGrad.addColorStop(0, "#86efac");
-    bodyGrad.addColorStop(1, "#15803d");
-  } else if (d.isBoss) {
-    bodyGrad.addColorStop(0, "#fda4af");
-    bodyGrad.addColorStop(1, "#9f1239");
-  } else if (d.isScout) {
-    bodyGrad.addColorStop(0, "#fde047");
-    bodyGrad.addColorStop(1, "#b45309");
-  } else {
-    bodyGrad.addColorStop(0, "#fdba74");
-    bodyGrad.addColorStop(1, "#c2410c");
+  if (d.isScout && !isFrozen) {
+    ctx.strokeStyle = "rgba(253, 224, 71, 0.45)";
+    ctx.lineWidth = 2;
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.moveTo(cx - radius - 4 - k * 2, cy - 5 + k * 5);
+      ctx.lineTo(cx - radius - 14 - k * 3, cy - 5 + k * 5);
+      ctx.stroke();
+    }
   }
 
-  ctx.beginPath();
-  ctx.arc(d.x, cy, radius, 0, Math.PI * 2);
-  ctx.fillStyle = bodyGrad;
-  ctx.fill();
+  if (d.isFlyer) {
+    const flap = isFrozen ? 0.3 : Math.sin(state.worldTime * 16 + d.flap) * 0.6;
+    ctx.fillStyle = isFrozen ? "#bae6fd" : "rgba(94, 234, 212, 0.85)";
+    ctx.strokeStyle = "#042f2e";
+    ctx.lineWidth = 1.2;
+    [-1, 1].forEach(side => {
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 5, cy);
+      ctx.quadraticCurveTo(cx + side * 22, cy - 18 * (0.6 + flap), cx + side * 28, cy - 2 - 10 * flap);
+      ctx.quadraticCurveTo(cx + side * 16, cy + 4, cx + side * 5, cy + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    });
+  } else {
+    // Horns
+    ctx.fillStyle = isFrozen ? "#bae6fd" : (d.isBrute ? "#e2e8f0" : "#fca5a5");
+    [-1, 1].forEach(side => {
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 7, cy - radius + 3);
+      ctx.lineTo(cx + side * (radius * 0.85), cy - radius - 7);
+      ctx.lineTo(cx + side * 2, cy - radius + 1);
+      ctx.fill();
+    });
+  }
+
+  ctx.fillStyle = enemyBodyGradient(d, cx, cy, radius, isFrozen);
   ctx.strokeStyle = isFrozen ? "#7dd3fc" : "#ffffff";
   ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  if (d.isBrute) {
+    ctx.roundRect(cx - radius, cy - radius, radius * 2, radius * 2, 5);
+  } else if (d.isScout) {
+    ctx.ellipse(cx, cy, radius * 1.25, radius * 0.85, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  }
+  ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = "#090d16";
-  ctx.fillRect(d.x - 5, cy - 3, 3, 3);
-  ctx.fillRect(d.x + 2, cy - 3, 3, 3);
+  if (d.isBrute) {
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - radius + 3, cy + 4); ctx.lineTo(cx + radius - 3, cy + 4);
+    ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + radius - 2);
+    ctx.stroke();
+  }
 
-  const barW = d.isBoss ? 42 : 26;
-  const barX = d.x - barW / 2;
-  const barY = cy - radius - 11;
-  ctx.fillStyle = "#050914";
-  ctx.fillRect(barX, barY, barW, 5);
-  ctx.fillStyle = isFrozen ? "#38bdf8" : (d.isBoss ? "#fb7185" : "#22c55e");
-  ctx.fillRect(barX, barY, barW * Math.max(0, d.hp / d.maxHp), 5);
+  // Eyes
+  ctx.fillStyle = d.isBoss ? "#fde047" : "#090d16";
+  ctx.fillRect(cx - 5, cy - 3, 3, 3);
+  ctx.fillRect(cx + 2, cy - 3, 3, 3);
+
+  // Shield bubble
+  if (d.shield > 0) {
+    const pulse = 0.35 + 0.2 * Math.sin(state.worldTime * 6 + d.x * 0.05);
+    ctx.strokeStyle = `rgba(147, 197, 253, ${(pulse + 0.3).toFixed(2)})`;
+    ctx.fillStyle = `rgba(96, 165, 250, ${(pulse * 0.35).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  drawEnemyBars(d, cx, cy - radius - (d.shield > 0 ? 8 : 4));
   ctx.restore();
 }
 
@@ -1994,6 +2298,7 @@ function refreshHud(animateDeltas = true) {
   document.getElementById("hudTierBadge").textContent = tierLabel(computeTier());
   document.getElementById("stormBtn").disabled = state.mana < STORM_MANA_COST;
   document.getElementById("repairHpBtn").disabled = state.gold < REPAIR_GOLD_COST;
+  document.getElementById("buyManaBtn").disabled = state.gold < MANA_GOLD_COST || state.mana >= MANA_CAP;
 
   if (animateDeltas) {
     if (dGold !== 0) triggerFlyBadge("goldChip", dGold, "g");
@@ -2070,12 +2375,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     const rect = canvas.getBoundingClientRect();
     const px = (evt.clientX - rect.left) * (canvas.width / rect.width);
     const py = (evt.clientY - rect.top) * (canvas.height / rect.height);
-    state.hoveredPad = BUILD_PADS.findIndex(p => Math.hypot(px - p.x, py - p.y) <= 28);
+    const hitR = padHitRadius();
+    state.hoveredPad = BUILD_PADS.findIndex(p => Math.hypot(px - p.x, py - p.y) <= hitR);
   });
 
   canvas.addEventListener("click", handleBoardClick);
   document.getElementById("startWaveBtn").addEventListener("click", beginWave);
   document.getElementById("repairHpBtn").addEventListener("click", handleRepairCastleHp);
+  document.getElementById("buyManaBtn").addEventListener("click", handleBuyMana);
   document.getElementById("stormBtn").addEventListener("click", triggerUltimateStorm);
 
   document.getElementById("refreshBoardBtn").addEventListener("click", async () => {
