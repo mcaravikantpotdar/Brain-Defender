@@ -86,6 +86,16 @@
       box-shadow: 0 6px 20px rgba(147, 51, 234, 0.36);
     }
 
+    .btn-mana {
+      background: linear-gradient(135deg, #a5b4fc 0%, #4f46e5 100%);
+      color: #ffffff;
+      box-shadow: 0 6px 20px rgba(79, 70, 229, 0.36);
+    }
+    .btn-mana small { display: block; font-size: 0.68rem; font-weight: 700; opacity: 0.85; }
+
+    .action-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+    .action-btns .btn { min-height: 42px; }
+
     .badge {
       display: inline-flex;
       align-items: center;
@@ -278,7 +288,11 @@
       box-shadow: 0 22px 60px rgba(0, 0, 0, 0.52);
     }
     canvas#gameCanvas {
-      width: 100%; height: auto; border-radius: 16px; display: block;
+      width: min(100%, calc((100vh - 130px) * 880 / 450));
+      width: min(100%, calc((100dvh - 130px) * 880 / 450));
+      min-width: min(100%, 300px);
+      height: auto; border-radius: 16px; display: block; margin: 0 auto;
+      touch-action: manipulation; -webkit-tap-highlight-color: transparent;
       cursor: pointer; border: 2px solid rgba(125, 211, 252, 0.38);
       background: #040917;
       box-shadow: inset 0 0 36px rgba(2, 6, 18, 0.85), 0 12px 30px rgba(0, 0, 0, 0.55);
@@ -444,6 +458,36 @@
       background: #060b1a; border: 1px solid rgba(125, 211, 252, 0.25);
       font-size: 0.87rem; line-height: 1.45; color: #e2e8f0;
     }
+
+    /* Phone & tablet layout */
+    button, .seg-btn, .choice-opt, .tower-card { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+    @media (max-width: 760px) {
+      .top-hud { padding: 8px 10px; gap: 7px; }
+      .player-meta .badge { font-size: 0.66rem; padding: 3px 8px; }
+      .hud-stats { gap: 5px; width: 100%; }
+      .stat-chip { padding: 5px 8px; font-size: 0.74rem; }
+      .stat-chip strong { font-size: 0.86rem; }
+      .main-grid { padding: 8px 8px 18px; gap: 10px; }
+      .board-card { padding: 8px; gap: 9px; border-radius: 16px; }
+      canvas#gameCanvas { border-radius: 11px; }
+      .tower-picker { grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 7px; }
+      .tower-card { padding: 10px; min-height: 64px; }
+      .action-bar { flex-direction: column; align-items: stretch; }
+      .action-btns { display: grid; grid-template-columns: 1fr 1fr; }
+      .action-btns .btn { min-height: 50px; padding: 10px 8px; font-size: 0.82rem; }
+      .action-btns #startWaveBtn { grid-column: 1 / -1; }
+      .hint-text { font-size: 0.74rem; }
+      .side-box { padding: 12px; }
+      .seg-btn { min-height: 46px; }
+      .field input, .field select { min-height: 46px; font-size: 1rem; }
+      .entry-card { padding: 22px 18px; }
+      #questionModal { padding: 8px; }
+      #questionModal .modal-box { max-height: 98vh; padding: 16px; }
+      .modal-top { flex-wrap: wrap; }
+      .q-stem-main { font-size: 1.05rem; }
+      .choice-opt { min-height: 52px; padding: 14px; font-size: 1rem; }
+      #peekLangBtn { min-height: 40px; }
+    }
   </style>
 </head>
 <body>
@@ -546,9 +590,10 @@
           <div class="hint-text" id="arenaHintText">
             Max <strong>3 cannons/subject</strong> across <strong>8 pads</strong> • Subject cannons unlock <strong>Lv. 4–5</strong> in Endless Mode • <strong>100g → +100 HP</strong>!
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="action-btns">
             <button type="button" id="startWaveBtn" class="btn btn-gold">Start Wave 1</button>
             <button type="button" id="repairHpBtn" class="btn btn-emerald" disabled>Repair +100 HP (100g)</button>
+            <button type="button" id="buyManaBtn" class="btn btn-mana" disabled title="50 gold → +25 mana (max 100)">Buy +25 Mana (50g)<small>मना खरीदें • 50 सोना</small></button>
             <button type="button" id="stormBtn" class="btn btn-violet" disabled>Ultimate Storm (100 Mana)</button>
           </div>
         </div>
