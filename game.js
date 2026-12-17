@@ -1,10 +1,11 @@
 /* ============================================================================
    BRAIN DEFENDER — GAME.JS
-   Smooth Wave 1 -> Wave 2+ progression, max 5 cannons per subject tile,
-   dynamic class tiles named after subject folders, Endless Mode exclusive
-   Lv. 4–5 upgrades for extra subject cannons, 100-Mana Ultimate Storm with
-   dramatic lightning & shockwave animation, 100g -> +100 HP repair, and
-   spinner score submission.
+   Flat 90s question timer, post-answer review with Continue button until timer
+   expires, strict per-class Moral Education JSON loading without cross-subject
+   fallback, unlimited cannons per subject across 8 pads + 1 universal Castle
+   Cannon, 1-to-1 subject demon matching, mixed subjects from Wave 1, uniform
+   Lv. 1–3 main / Lv. 4–9 Endless upgrade caps, 10% HP Ultimate Storm, and
+   1000g screen-wide Castle Cannon burst.
    ============================================================================ */
 
 import {
@@ -20,88 +21,84 @@ import {
 
 const VICTORY_WAVE = 6;
 const WAVE_CLOCK_SECONDS = 90;
+const QUESTION_TIMER_SECONDS = 90;
 const STORM_MANA_COST = 100;
 const REPAIR_GOLD_COST = 100;
 const REPAIR_HP_GAIN = 100;
-const MAX_CANNONS_PER_SUBJECT = 5;
+const CASTLE_BURST_GOLD_COST = 1000;
 const MANA_GOLD_COST = 50;
 const MANA_GAIN = 25;
 const MANA_CAP = 100;
-const STANDARD_SUBJECTS = new Set(["maths", "science", "grammar", "gk"]);
+const CASTLE_CANNON_KEY = "castle";
 
 const BASE_TOWER_SPECS = {
   maths: {
     key: "maths",
     label: "Maths Cannon",
-    roleTag: "High Dmg + Splash",
-    shortDesc: "Heavy shell • L2+ splash blast",
+    roleTag: "Maths Target",
+    shortDesc: "Destroys Maths demons • Splash on higher levels",
     cost: 40,
-    range: 104,
-    rangeStep: 29,
-    fireRate: 1.12,
-    damage: 12,
+    range: 108,
+    rangeStep: 24,
+    fireRate: 1.05,
+    damage: 14,
     primary: "#fbbf24",
-    accent: "#fef08a",
-    isBase: true
+    accent: "#fef08a"
   },
   science: {
     key: "science",
     label: "Science Tesla",
-    roleTag: "Chain Zap",
-    shortDesc: "Arc coil • L2: 1 jump, L3: 2 jumps",
+    roleTag: "Science Target",
+    shortDesc: "Destroys Science demons • Chain arc",
     cost: 45,
-    range: 100,
-    rangeStep: 28,
+    range: 108,
+    rangeStep: 24,
     fireRate: 0.78,
-    damage: 10,
+    damage: 12,
     primary: "#38bdf8",
-    accent: "#bae6fd",
-    isBase: true
+    accent: "#bae6fd"
   },
   grammar: {
     key: "grammar",
     label: "Grammar Gale",
-    roleTag: "Slows Enemies",
-    shortDesc: "Wind vortex • slows movement speed",
+    roleTag: "Grammar Target",
+    shortDesc: "Destroys Grammar demons • Slows targets",
     cost: 35,
-    range: 106,
-    rangeStep: 29,
-    fireRate: 0.96,
-    damage: 8,
+    range: 108,
+    rangeStep: 24,
+    fireRate: 0.95,
+    damage: 11,
     slowDuration: 2.6,
     slowFactor: 0.72,
     primary: "#22c55e",
-    accent: "#86efac",
-    isBase: true
+    accent: "#86efac"
   },
   gk: {
     key: "gk",
     label: "GK Cryo-Prism",
-    roleTag: "Brief Freeze",
-    shortDesc: "Frost beam • freezes briefly (0.6s–1.4s)",
+    roleTag: "GK Target",
+    shortDesc: "Destroys GK demons • Brief freeze",
     cost: 50,
-    range: 128,
-    rangeStep: 31,
-    fireRate: 1.35,
-    damage: 13,
+    range: 126,
+    rangeStep: 25,
+    fireRate: 1.2,
+    damage: 15,
     freezeBase: 0.6,
     primary: "#c084fc",
-    accent: "#f3e8ff",
-    isBase: true
+    accent: "#f3e8ff"
   },
   cs: {
     key: "cs",
     label: "Comp. Sc. Node",
-    roleTag: "Multi-Chain Core",
-    shortDesc: "Circuit arc • Lv. 4–5 in Endless Mode",
+    roleTag: "CS Target",
+    shortDesc: "Destroys CS demons • Lv. 4–9 in Endless Mode",
     cost: 42,
     range: 114,
-    rangeStep: 29,
+    rangeStep: 24,
     fireRate: 0.74,
-    damage: 11,
+    damage: 13,
     primary: "#2dd4bf",
-    accent: "#99f6e4",
-    isBase: false
+    accent: "#99f6e4"
   }
 };
 
@@ -109,6 +106,8 @@ const BUILD_PADS = [
   { x: 150, y: 125 }, { x: 305, y: 125 }, { x: 460, y: 125 }, { x: 615, y: 125 },
   { x: 225, y: 320 }, { x: 380, y: 320 }, { x: 535, y: 320 }, { x: 685, y: 320 }
 ];
+
+const CASTLE_ANCHOR = { x: 802, y: 222 };
 
 const PATH_SIEGE = [
   { x: 0, y: 222 },
@@ -148,6 +147,12 @@ const state = {
   repoSyncLabel: "Bank: Syncing...",
 
   activeTowers: {},
+  castleCannonInstalled: false,
+  castleCannonLevel: 1,
+  castleCannonCooldown: 0,
+  castleCannonAngle: Math.PI,
+  castleCannonRecoil: 0,
+
   hp: 100,
   gold: 105,
   mana: 45,
@@ -160,6 +165,7 @@ const state = {
 
   selectedSubject: "",
   hoveredPad: -1,
+  hoveredCastle: false,
   towers: [],
   demons: [],
   projectiles: [],
@@ -176,11 +182,6 @@ const state = {
   wrongStreak: 0,
   tierOffset: 0,
   stats: {
-    maths: { right: 0, asked: 0 },
-    science: { right: 0, asked: 0 },
-    grammar: { right: 0, asked: 0 },
-    gk: { right: 0, asked: 0 },
-    cs: { right: 0, asked: 0 },
     moral: { right: 0, asked: 0 }
   },
 
@@ -201,6 +202,16 @@ function ensureStatBucket(subKey) {
   }
 }
 
+function getAvailableSubjectKeys() {
+  return Object.keys(state.activeTowers);
+}
+
+function getRandomAvailableSubject() {
+  const keys = getAvailableSubjectKeys();
+  if (!keys.length) return "maths";
+  return keys[Math.floor(Math.random() * keys.length)];
+}
+
 function getActivePath() {
   if (state.mode === "test90" || state.endless || state.wave >= 5 || state.wave % 3 === 0) {
     return PATH_ASSAULT;
@@ -212,13 +223,10 @@ function getDeployedCountForSubject(subjectKey) {
   return state.towers.filter(t => t.subject === subjectKey).length;
 }
 
-function isExtraSubjectCannon(subjectKey) {
-  return !STANDARD_SUBJECTS.has(subjectKey);
-}
-
-// Flyers can only be hit by Science (chain zap) and the Ultimate Storm
+// 1-to-1 subject matching: each cannon destroys only its matching demon subject
 function canHitDemon(subjectKey, d) {
-  return !d.isFlyer || subjectKey === "science";
+  if (subjectKey === CASTLE_CANNON_KEY) return true;
+  return canonicalSubject(d.subject) === canonicalSubject(subjectKey);
 }
 
 function damageDemon(d, dmg) {
@@ -262,7 +270,7 @@ function applyEnemyKind(e, kind) {
 }
 
 function pickEnemyKind(i, wave) {
-  const flyersAllowed = Boolean(state.activeTowers.science);
+  const flyersAllowed = Boolean(state.activeTowers.science || state.castleCannonInstalled);
   if (wave <= 2) {
     const pattern = ["normal", "scout", "normal", "brute", "scout", flyersAllowed ? "flyer" : "normal"];
     return pattern[i % pattern.length];
@@ -279,18 +287,16 @@ function padHitRadius() {
   return Math.min(60, Math.max(28, 22 * scale));
 }
 
-function getMaxTowerLevel(subjectKey) {
-  if (state.endless && isExtraSubjectCannon(subjectKey)) {
-    return 5;
-  }
-  return 3;
+// Uniform cap across all subjects: Lv. 1–3 main game, Lv. 4–9 Endless Mode
+function getMaxTowerLevel() {
+  return state.endless ? 9 : 3;
 }
 
 function getTowerRangeForLevel(spec, level) {
-  const maxLvl = getMaxTowerLevel(spec.key);
+  const maxLvl = getMaxTowerLevel();
   const lvl = Math.max(1, Math.min(maxLvl, Number(level) || 1));
-  const step = spec.rangeStep || 28;
-  return Math.round(spec.range + (lvl - 1) * step);
+  const step = spec.rangeStep || 24;
+  return Math.min(280, Math.round(spec.range + (lvl - 1) * step));
 }
 
 /* ============================================================================
@@ -335,7 +341,7 @@ const AudioCue = (() => {
 })();
 
 /* ============================================================================
-2. DIFFICULTY TIER SCALING
+2. DIFFICULTY TIER SCALING & FLAT 90s QUESTION TIMER
    ============================================================================ */
 function computeTier() {
   let base = 1;
@@ -357,18 +363,12 @@ function tierLabel(t) {
   return map[t] || "Tier 1: Super Easy";
 }
 
-function questionDuration(q, isUntimed) {
-  if (isUntimed) return null;
-  const t = Number(q.difficulty || computeTier());
-  let secs = 11 + (t - 1) * 4 + (state.wave - 1) * 1.5;
-  if (state.wave % 3 === 0) secs += 5;
-  if (state.lang === "dual") secs += 3;
-  if (state.mode === "test90") secs = Math.max(8, secs - 2);
-  return Math.min(35, Math.round(secs * 10) / 10);
+function questionDuration() {
+  return QUESTION_TIMER_SECONDS;
 }
 
 /* ============================================================================
-3. QUESTION BANK LOADING & SELECTION
+3. QUESTION BANK LOADING & STRICT SELECTION
    ============================================================================ */
 function updateRepoBadge() {
   const badge = document.getElementById("hudRepoBadge");
@@ -386,28 +386,9 @@ async function loadQuestionBank(forceRefresh = false) {
   updateRepoBadge();
 }
 
-function selectQuestion(subject) {
-  const normalizedSub = canonicalSubject(subject) || subject;
-  const cls = Number(state.user?.classNum || 10);
-  const tier = computeTier();
-
-  if (normalizedSub === "maths" && Math.random() < 0.45) {
-    return prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
-  }
-
-  let subPool = state.questions.filter(q => (canonicalSubject(q.subject) || q.subject) === normalizedSub);
-  if (subPool.length === 0) {
-    subPool = state.questions.filter(q => Number(q.class) === cls);
-  }
-  if (subPool.length === 0) {
-    subPool = state.questions.slice();
-  }
-  if (subPool.length === 0) {
-    return prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
-  }
-
-  const notRecent = subPool.filter(q => !state.recentIds.includes(q.id));
-  const working = notRecent.length > 0 ? notRecent : subPool;
+function pickFromCandidates(pool, cls, tier) {
+  const notRecent = pool.filter(q => !state.recentIds.includes(q.id));
+  const working = notRecent.length > 0 ? notRecent : pool;
 
   const candidates = [
     working.filter(q => Number(q.class) === cls && Number(q.difficulty || 1) === tier),
@@ -418,11 +399,57 @@ function selectQuestion(subject) {
     working
   ].find(bucket => bucket.length > 0);
 
+  if (!candidates || !candidates.length) return null;
   const picked = candidates[Math.floor(Math.random() * candidates.length)];
   state.recentIds.push(picked.id);
   if (state.recentIds.length > 40) state.recentIds.shift();
-
   return prepareShuffledQuestion(picked);
+}
+
+// Strict per-class Moral Education selection: no cross-subject fallback
+function selectMoralQuestionForClass(cls) {
+  const moralPool = state.questions.filter(
+    q => Number(q.class) === Number(cls) && canonicalSubject(q.subject) === "moral"
+  );
+  if (!moralPool.length) return null;
+
+  const notRecent = moralPool.filter(q => !state.recentIds.includes(q.id));
+  const working = notRecent.length > 0 ? notRecent : moralPool;
+  const picked = working[Math.floor(Math.random() * working.length)];
+  state.recentIds.push(picked.id);
+  if (state.recentIds.length > 40) state.recentIds.shift();
+  return prepareShuffledQuestion(picked);
+}
+
+function selectQuestion(subject) {
+  const cls = Number(state.user?.classNum || 10);
+  const tier = computeTier();
+  const normalizedSub = subject === CASTLE_CANNON_KEY
+    ? getRandomAvailableSubject()
+    : (canonicalSubject(subject) || subject);
+
+  if (normalizedSub === "moral") {
+    return selectMoralQuestionForClass(cls);
+  }
+
+  if (normalizedSub === "maths" && Math.random() < 0.45) {
+    return prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
+  }
+
+  let subPool = state.questions.filter(
+    q => Number(q.class) === cls && (canonicalSubject(q.subject) || q.subject) === normalizedSub
+  );
+  if (subPool.length === 0) {
+    subPool = state.questions.filter(q => (canonicalSubject(q.subject) || q.subject) === normalizedSub);
+  }
+  if (subPool.length === 0) {
+    subPool = state.questions.filter(q => Number(q.class) === cls && canonicalSubject(q.subject) !== "moral");
+  }
+  if (subPool.length === 0) {
+    return prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
+  }
+
+  return pickFromCandidates(subPool, cls, tier) || prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
 }
 
 function prepareShuffledQuestion(raw) {
@@ -450,15 +477,15 @@ function prepareShuffledQuestion(raw) {
 }
 
 /* ============================================================================
-4. DYNAMIC CLASS TOWER DECK (MAX 5 PER SUBJECT ACROSS 8 PADS)
+4. DYNAMIC CLASS TOWER DECK + CASTLE CANNON TILE
    ============================================================================ */
 function buildClassTowerDeck(classNum) {
   const cls = Number(classNum) || 10;
   const deck = {};
   const extraPalette = [
-    { primary: "#2dd4bf", accent: "#99f6e4", roleTag: "Multi-Chain Core", shortDesc: "Subject arc • Lv. 4–5 in Endless Mode" },
-    { primary: "#f472b6", accent: "#fbcfe8", roleTag: "Pulse Burst", shortDesc: "Subject pulse • Lv. 4–5 in Endless Mode" },
-    { primary: "#60a5fa", accent: "#bfdbfe", roleTag: "Arc Volley", shortDesc: "Subject volley • Lv. 4–5 in Endless Mode" }
+    { primary: "#2dd4bf", accent: "#99f6e4", roleTag: "Subject Target", shortDesc: "Destroys matching subject demons • Lv. 4–9 Endless" },
+    { primary: "#f472b6", accent: "#fbcfe8", roleTag: "Subject Target", shortDesc: "Destroys matching subject demons • Lv. 4–9 Endless" },
+    { primary: "#60a5fa", accent: "#bfdbfe", roleTag: "Subject Target", shortDesc: "Destroys matching subject demons • Lv. 4–9 Endless" }
   ];
   let extraIdx = 0;
 
@@ -476,27 +503,28 @@ function buildClassTowerDeck(classNum) {
         deck[subjKey] = {
           ...base,
           label,
+          roleTag: `${label} Target`,
+          shortDesc: `Destroys ${label} demons • Lv. 4–9 in Endless`,
           hasRepoBoost: true,
           cost: Math.max(28, base.cost - 4),
           damage: base.damage + 2,
-          upgradeDmgBonus: isExtraSubjectCannon(subjKey) ? 16 : 12
+          upgradeDmgBonus: 14
         };
       } else {
         const pal = extraPalette[extraIdx++ % extraPalette.length];
         deck[subjKey] = {
           key: subjKey,
           label,
-          roleTag: pal.roleTag,
+          roleTag: `${label} Target`,
           shortDesc: pal.shortDesc,
           cost: 42,
           range: 114,
-          rangeStep: 29,
+          rangeStep: 24,
           fireRate: 0.74,
-          damage: 13,
-          upgradeDmgBonus: 16,
+          damage: 14,
+          upgradeDmgBonus: 14,
           primary: pal.primary,
           accent: pal.accent,
-          isBase: false,
           hasRepoBoost: true
         };
       }
@@ -504,8 +532,8 @@ function buildClassTowerDeck(classNum) {
 
   state.activeTowers = deck;
   const keys = Object.keys(deck);
-  if (!deck[state.selectedSubject]) {
-    state.selectedSubject = keys[0] || "";
+  if (!deck[state.selectedSubject] && state.selectedSubject !== CASTLE_CANNON_KEY) {
+    state.selectedSubject = keys[0] || CASTLE_CANNON_KEY;
   }
   renderTowerPicker();
   refreshMastery();
@@ -515,37 +543,55 @@ function renderTowerPicker() {
   const container = document.getElementById("towerPicker");
   const entries = Object.values(state.activeTowers);
   const openPads = Math.max(0, BUILD_PADS.length - state.towers.length);
+  const maxLvl = getMaxTowerLevel();
 
-  if (entries.length === 0) {
-    container.innerHTML = `<div class="hint-text" style="padding:8px 4px;">No subject JSON folders found for Class ${state.user?.classNum || 10} in Multi-Class-Quiz.</div>`;
-    return;
-  }
-
-  container.innerHTML = entries.map((t, idx) => {
+  const subjectCardsHtml = entries.map((t, idx) => {
     const deployed = getDeployedCountForSubject(t.key);
-    const isMaxed = deployed >= MAX_CANNONS_PER_SUBJECT;
     const sel = t.key === state.selectedSubject ? "selected" : "";
     const boostCls = t.hasRepoBoost ? "boosted" : "";
-    const capCls = isMaxed ? "capped" : "";
-    const maxLvl = getMaxTowerLevel(t.key);
-    const tag = isExtraSubjectCannon(t.key)
-      ? `<span class="tower-card-tag">${state.endless ? "Endless Lv.5" : "Subject Tile"}</span>`
-      : `<span class="tower-card-tag" style="background:rgba(148,163,184,0.14); color:#cbd5e1;">Max Lv.${maxLvl}</span>`;
 
     return `
-      <button type="button" class="tower-card ${sel} ${boostCls} ${capCls}" data-subject="${t.key}">
+      <button type="button" class="tower-card ${sel} ${boostCls}" data-subject="${t.key}">
         <div class="tower-card-top">
           <span class="tower-card-name">${idx + 1}. ${t.label}</span>
           <span class="tower-card-cost">${t.cost}g</span>
         </div>
         <span class="tower-card-desc"><strong>${t.roleTag}:</strong> ${t.shortDesc}</span>
         <div class="tower-card-meta">
-          <span class="tower-card-count ${isMaxed ? "maxed" : ""}">${deployed}/${MAX_CANNONS_PER_SUBJECT} deployed • ${openPads} pads free</span>
-          ${tag}
+          <span class="tower-card-count">${deployed} deployed • ${openPads} pads free</span>
+          <span class="tower-card-tag">Max Lv.${maxLvl}</span>
         </div>
       </button>
     `;
   }).join("");
+
+  const castleSel = state.selectedSubject === CASTLE_CANNON_KEY ? "selected" : "";
+  const castleCost = state.castleCannonInstalled ? 90 : 85;
+  const castleStatus = state.castleCannonInstalled
+    ? `Mounted Lv.${state.castleCannonLevel}/${maxLvl}`
+    : "Castle Slot Ready";
+
+  const castleCardHtml = `
+    <button type="button" class="tower-card castle-card ${castleSel}" data-subject="${CASTLE_CANNON_KEY}">
+      <div class="tower-card-top">
+        <span class="tower-card-name">🏰 Castle Cannon</span>
+        <span class="tower-card-cost">${castleCost}g</span>
+      </div>
+      <span class="tower-card-desc"><strong>Any Demon + Random Quiz:</strong> Hits any enemy • 1000g wipes screen</span>
+      <div class="tower-card-meta">
+        <span class="tower-card-count">${castleStatus}</span>
+        <span class="tower-card-tag" style="background:rgba(251,191,36,0.2); color:#fde047;">Omni</span>
+      </div>
+    </button>
+  `;
+
+  if (!entries.length) {
+    container.innerHTML =
+      `<div class="hint-text" style="padding:8px 4px;">No subject JSON folders found for Class ${state.user?.classNum || 10} in Multi-Class-Quiz.</div>` +
+      castleCardHtml;
+  } else {
+    container.innerHTML = subjectCardsHtml + castleCardHtml;
+  }
 
   container.querySelectorAll(".tower-card").forEach(card => {
     card.addEventListener("click", () => {
@@ -655,8 +701,8 @@ function enterArena() {
   const isTest90 = state.mode === "test90";
   document.getElementById("hudTimerChip").style.display = isTest90 ? "flex" : "none";
   document.getElementById("arenaHintText").innerHTML = isTest90
-    ? `<strong>90s Test Mode:</strong> Max <strong>${MAX_CANNONS_PER_SUBJECT}/subject</strong> across <strong>8 pads</strong> • <strong>100g → +100 HP</strong> • <strong>50g → +25 Mana</strong> • Flyers: only Science &amp; Storm hit them!`
-    : `Max <strong>${MAX_CANNONS_PER_SUBJECT} cannons/subject</strong> across <strong>8 pads</strong> • <strong>100g → +100 HP</strong> • <strong>50g → +25 Mana</strong> • Flyers: only Science &amp; Storm hit them!`;
+    ? `<strong>90s Test Mode:</strong> <strong>8 pads</strong> • <strong>Lv. 1–3</strong> main / <strong>Lv. 4–9</strong> Endless • <strong>Castle Cannon</strong> hits any enemy + <strong>1000g</strong> wipes screen • <strong>100g → +100 HP</strong>`
+    : `<strong>8 pads</strong> • <strong>Lv. 1–3</strong> main / <strong>Lv. 4–9</strong> Endless • <strong>Castle Cannon</strong> hits any enemy + <strong>1000g</strong> wipes screen • <strong>100g → +100 HP</strong>`;
 
   buildClassTowerDeck(state.user.classNum);
   resetMatch(false);
@@ -674,14 +720,20 @@ function resetMatch(startEndless) {
     state.waveClearedCount = 0;
     state.wrongStreak = 0;
     state.tierOffset = 0;
+    state.castleCannonInstalled = false;
+    state.castleCannonLevel = 1;
+    state.castleCannonCooldown = 0;
+    state.castleCannonRecoil = 0;
     state.stats = {
-      maths: { right: 0, asked: 0 },
-      science: { right: 0, asked: 0 },
-      grammar: { right: 0, asked: 0 },
-      gk: { right: 0, asked: 0 },
-      cs: { right: 0, asked: 0 },
       moral: { right: 0, asked: 0 }
     };
+    Object.keys(state.activeTowers).forEach(k => ensureStatBucket(k));
+  } else {
+    const maxLvl = getMaxTowerLevel();
+    if (state.castleCannonLevel > maxLvl) state.castleCannonLevel = maxLvl;
+    state.towers.forEach(t => {
+      if (t.level > maxLvl) t.level = maxLvl;
+    });
   }
 
   state.gold = preservedGold;
@@ -720,7 +772,7 @@ function resetMatch(startEndless) {
   refreshMastery();
 
   if (startEndless) {
-    spawnPopup(440, 180, "ENDLESS MODE • SUBJECT CANNONS UNLOCK LV. 5!", "#e879f9");
+    spawnPopup(440, 180, "ENDLESS MODE • ALL CANNONS UNLOCK LV. 4–9!", "#e879f9");
   }
 
   if (state.mode === "test90") {
@@ -762,22 +814,171 @@ function handleBuyMana() {
   refreshHud(true);
 }
 
+function handleCastleCannonAction() {
+  if (state.modalOpen || state.submittingScore) return;
+  const maxLvl = getMaxTowerLevel();
+
+  if (!state.castleCannonInstalled) {
+    const cost = 85;
+    if (state.gold < cost) {
+      spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, `Need ${cost}g!`, "#fb7185");
+      return;
+    }
+    const randomSub = getRandomAvailableSubject();
+    openQuestionPrompt({
+      subject: randomSub,
+      headerText: `MOUNT CASTLE CANNON (${cost}g • RANDOM SUBJECT)`,
+      onSuccess: (swift) => {
+        if (state.castleCannonInstalled || state.gold < cost) return;
+        state.gold -= cost;
+        state.castleCannonInstalled = true;
+        state.castleCannonLevel = 1;
+        AudioCue.build();
+        spawnBurst(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 25, "#fde047", 20);
+        spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 52, swift ? "CASTLE CANNON READY!" : "CASTLE CANNON BUILT!", "#fde047");
+        renderTowerPicker();
+        refreshHud(true);
+      },
+      onFail: () => {
+        spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, "Gold Kept — Try Again", "#cbd5e1");
+      }
+    });
+    return;
+  }
+
+  if (state.castleCannonLevel >= maxLvl) {
+    spawnPopup(
+      CASTLE_ANCHOR.x,
+      CASTLE_ANCHOR.y - 45,
+      state.endless ? `MAX LV.${maxLvl}` : "MAX LV.3 (LV.9 IN ENDLESS)",
+      "#fde047"
+    );
+    return;
+  }
+
+  const upgCost = 90;
+  if (state.gold < upgCost) {
+    spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, `Need ${upgCost}g!`, "#fb7185");
+    return;
+  }
+
+  const nextLvl = state.castleCannonLevel + 1;
+  const randomSub = getRandomAvailableSubject();
+  openQuestionPrompt({
+    subject: randomSub,
+    headerText: `UPGRADE CASTLE CANNON → LV.${nextLvl} (${upgCost}g)`,
+    onSuccess: () => {
+      if (state.gold < upgCost || state.castleCannonLevel >= maxLvl) return;
+      state.gold -= upgCost;
+      state.castleCannonLevel = nextLvl;
+      AudioCue.build();
+      spawnBurst(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 25, "#fde047", 22);
+      spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 52, `CASTLE LV.${nextLvl}`, "#fde047");
+      renderTowerPicker();
+      refreshHud(true);
+    },
+    onFail: () => {
+      spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, "Gold Kept — Try Again", "#cbd5e1");
+    }
+  });
+}
+
+function triggerCastleScreenBurst() {
+  if (state.modalOpen || state.submittingScore) return;
+  if (state.gold < CASTLE_BURST_GOLD_COST) {
+    spawnPopup(440, 190, `Need ${CASTLE_BURST_GOLD_COST}g for Castle Burst!`, "#fb7185");
+    return;
+  }
+
+  state.gold -= CASTLE_BURST_GOLD_COST;
+  state.castleCannonInstalled = true;
+  state.castleCannonRecoil = 1.2;
+  state.screenShake = 1.1;
+  state.stormFlash = 0.75;
+  AudioCue.storm();
+
+  state.stormEffects.push({
+    type: "ring",
+    x: CASTLE_ANCHOR.x,
+    y: CASTLE_ANCHOR.y - 20,
+    radius: 20,
+    maxRadius: 680,
+    life: 0.75,
+    maxLife: 0.75,
+    color: "#fde047"
+  });
+
+  const slainCount = state.demons.length;
+  let totalGoldGain = 0;
+  let totalScoreGain = 0;
+
+  state.demons.forEach(d => {
+    totalGoldGain += d.goldReward || 0;
+    totalScoreGain += d.scoreReward || 0;
+    pushStormBolt(d.x, d.y, "#fde047");
+    spawnBurst(d.x, d.y, "#fde047", 22);
+    spawnPopup(d.x, d.y - 20, "💥 ANNIHILATED!", "#fde047");
+  });
+
+  state.demons = [];
+  state.gold += totalGoldGain;
+  state.score += totalScoreGain + slainCount * 15;
+
+  spawnPopup(
+    440,
+    155,
+    slainCount > 0
+      ? `🏰 CASTLE BURST! ${slainCount} FOES DESTROYED (+${totalGoldGain}g)`
+      : "🏰 CASTLE BURST FIRED! (-1000g)",
+    "#fde047",
+    15
+  );
+  renderTowerPicker();
+  refreshHud(true);
+}
+
 /* ============================================================================
-6. FULL-SCREEN QUESTION MODAL & PAUSE ENFORCEMENT
+6. FULL-SCREEN QUESTION MODAL, 90s TIMER & POST-ANSWER REVIEW
    ============================================================================ */
-function openQuestionPrompt({ subject, headerText, untimed = false, onSuccess, onFail }) {
+function finishQuestionModal() {
+  const ch = state.currentChallenge;
+  if (!ch || ch.finished) return;
+  ch.finished = true;
+  clearInterval(state.questionTicker);
+  state.questionTicker = null;
+
+  document.getElementById("questionModal").classList.remove("open");
+  state.modalOpen = false;
+  state.currentChallenge = null;
+
+  if (ch.answeredRight) {
+    triggerTest90QuizStrike(ch.fastAnswer);
+    if (ch.onSuccess) ch.onSuccess(ch.fastAnswer);
+  } else if (ch.onFail) {
+    ch.onFail();
+  }
+}
+
+function openQuestionPrompt({ subject, headerText, onSuccess, onFail }) {
   const q = selectQuestion(subject);
-  const seconds = questionDuration(q, untimed);
+  if (!q) {
+    if (onFail) onFail();
+    return;
+  }
+
+  const seconds = questionDuration();
 
   state.modalOpen = true;
   clearInterval(state.questionTicker);
 
   state.currentChallenge = {
     q,
-    untimed,
-    totalSec: seconds || 1,
-    leftSec: seconds || 1,
-    done: false,
+    totalSec: seconds,
+    leftSec: seconds,
+    attempted: false,
+    answeredRight: false,
+    fastAnswer: false,
+    finished: false,
     onSuccess,
     onFail
   };
@@ -785,44 +986,41 @@ function openQuestionPrompt({ subject, headerText, untimed = false, onSuccess, o
   const displaySub = q.subjectLabel || headerText || `${subject.toUpperCase()}`;
   document.getElementById("qSubjectBadge").textContent = headerText || displaySub.toUpperCase();
   document.getElementById("qTierBadge").textContent =
-    subject === "moral" ? "Moral Values • Untimed" : tierLabel(q.difficulty || computeTier());
+    canonicalSubject(q.subject) === "moral" ? "Moral Values" : tierLabel(q.difficulty || computeTier());
 
   const meterWrap = document.getElementById("qMeterWrap");
   const timerBadge = document.getElementById("qTimerBadge");
-  if (untimed) {
-    meterWrap.style.display = "none";
-    timerBadge.textContent = "No Timer";
-  } else {
-    meterWrap.style.display = "block";
-    timerBadge.textContent = `${seconds.toFixed(1)}s`;
-  }
+  meterWrap.style.display = "block";
+  timerBadge.textContent = `${seconds.toFixed(1)}s`;
 
   document.getElementById("qFeedbackArea").style.display = "none";
+  document.getElementById("qFeedbackText").innerHTML = "";
   document.getElementById("peekLangBtn").style.display = state.lang === "dual" ? "none" : "inline-block";
 
   renderPromptBody();
   document.getElementById("questionModal").classList.add("open");
 
-  if (!untimed) {
-    updateQuestionTimerBar();
-    state.questionTicker = setInterval(() => {
-      const ch = state.currentChallenge;
-      if (!ch || ch.done) return;
-      ch.leftSec -= 0.1;
-      if (ch.leftSec <= 0) {
-        ch.leftSec = 0;
-        updateQuestionTimerBar();
+  updateQuestionTimerBar();
+  state.questionTicker = setInterval(() => {
+    const ch = state.currentChallenge;
+    if (!ch || ch.finished) return;
+    ch.leftSec -= 0.1;
+    if (ch.leftSec <= 0) {
+      ch.leftSec = 0;
+      updateQuestionTimerBar();
+      if (!ch.attempted) {
         resolveQuestion(-1);
-      } else {
-        updateQuestionTimerBar();
       }
-    }, 100);
-  }
+      finishQuestionModal();
+    } else {
+      updateQuestionTimerBar();
+    }
+  }, 100);
 }
 
 function updateQuestionTimerBar() {
   const ch = state.currentChallenge;
-  if (!ch || ch.untimed) return;
+  if (!ch) return;
   const pct = Math.max(0, (ch.leftSec / ch.totalSec) * 100);
   const fill = document.getElementById("qMeterFill");
   fill.style.width = `${pct}%`;
@@ -862,6 +1060,11 @@ function renderPromptBody() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "choice-opt";
+    if (ch.attempted) {
+      btn.disabled = true;
+      if (idx === q.shuffledAnswer) btn.classList.add("correct");
+      else if (idx === ch.chosenIdx) btn.classList.add("wrong");
+    }
 
     if (primaryIsHi) {
       const mainChoice = hiOpt || enOpt;
@@ -880,12 +1083,11 @@ function renderPromptBody() {
 }
 
 function triggerTest90QuizStrike(swift) {
-  const grounded = state.demons.filter(d => !d.isFlyer);
-  if (state.mode !== "test90" || grounded.length === 0) return;
+  if (state.mode !== "test90" || state.demons.length === 0) return;
 
-  const target = grounded.reduce((best, cur) =>
+  const target = state.demons.reduce((best, cur) =>
     (cur.wpIndex > best.wpIndex || (cur.wpIndex === best.wpIndex && cur.hp > best.hp)) ? cur : best
-  , grounded[0]);
+  , state.demons[0]);
 
   const strikeDmg = swift ? 38 : 24;
   damageDemon(target, strikeDmg);
@@ -893,8 +1095,8 @@ function triggerTest90QuizStrike(swift) {
 
   AudioCue.strike();
   state.zapArcs.push({
-    x1: 802,
-    y1: 222,
+    x1: CASTLE_ANCHOR.x,
+    y1: CASTLE_ANCHOR.y,
     x2: target.x,
     y2: target.y,
     color: swift ? "#fde047" : "#38bdf8",
@@ -903,7 +1105,7 @@ function triggerTest90QuizStrike(swift) {
   spawnBurst(target.x, target.y, swift ? "#fde047" : "#38bdf8", 16);
   spawnPopup(target.x, target.y - 20, `⚡ QUIZ STRIKE -${strikeDmg}!`, swift ? "#fde047" : "#38bdf8");
 
-  grounded.forEach(other => {
+  state.demons.forEach(other => {
     if (other !== target && Math.hypot(other.x - target.x, other.y - target.y) <= 65) {
       damageDemon(other, Math.round(strikeDmg * 0.45));
       other.hitFlash = 0.14;
@@ -913,14 +1115,16 @@ function triggerTest90QuizStrike(swift) {
 
 function resolveQuestion(choiceIdx) {
   const ch = state.currentChallenge;
-  if (!ch || ch.done) return;
-  ch.done = true;
-  clearInterval(state.questionTicker);
+  if (!ch || ch.attempted || ch.finished) return;
+  ch.attempted = true;
+  ch.chosenIdx = choiceIdx;
 
   const q = ch.q;
   const subKey = canonicalSubject(q.subject) || q.subject;
   const isRight = choiceIdx === q.shuffledAnswer;
-  const fastAnswer = isRight && !ch.untimed && (ch.leftSec / ch.totalSec) >= 0.5;
+  const fastAnswer = isRight && (ch.leftSec / ch.totalSec) >= 0.5;
+  ch.answeredRight = isRight;
+  ch.fastAnswer = fastAnswer;
 
   ensureStatBucket(subKey);
   state.stats[subKey].asked++;
@@ -935,6 +1139,7 @@ function resolveQuestion(choiceIdx) {
   });
 
   const fb = document.getElementById("qFeedbackArea");
+  const fbText = document.getElementById("qFeedbackText");
   fb.style.display = "block";
   const expText = state.lang === "hi" && q.explanation?.hi ? q.explanation.hi : (q.explanation?.en || "");
 
@@ -950,10 +1155,10 @@ function resolveQuestion(choiceIdx) {
     if (state.mana > manaBefore) spawnPopup(780, 140, `+${state.mana - manaBefore} mana`, "#c4b5fd", 16);
 
     const strikeNote = (state.mode === "test90" && state.demons.length > 0)
-      ? ` • Quiz Strike fired!`
+      ? " • Quiz Strike fired!"
       : "";
 
-    fb.innerHTML = `<strong style="color:#86efac;">${fastAnswer ? "Swift & Right! +" + pts + " pts" : "Correct! +" + pts + " pts"}${strikeNote}</strong> ${expText}`;
+    fbText.innerHTML = `<strong style="color:#86efac;">${fastAnswer ? "Swift & Right! +" + pts + " pts" : "Correct! +" + pts + " pts"}${strikeNote}</strong> ${expText}`;
   } else {
     AudioCue.lose();
     state.wrongStreak++;
@@ -961,26 +1166,14 @@ function resolveQuestion(choiceIdx) {
       state.tierOffset = Math.max(-1, state.tierOffset - 1);
       state.wrongStreak = 0;
     }
-    fb.innerHTML = `<strong style="color:#fda4af;">${choiceIdx === -1 ? "Time's Up!" : "Not Quite!"}</strong> ${expText}`;
+    fbText.innerHTML = `<strong style="color:#fda4af;">${choiceIdx === -1 ? "Time's Up!" : "Not Quite!"}</strong> ${expText}`;
   }
 
   refreshHud(true);
-
-  setTimeout(() => {
-    document.getElementById("questionModal").classList.remove("open");
-    state.modalOpen = false;
-    state.currentChallenge = null;
-    if (isRight) {
-      triggerTest90QuizStrike(fastAnswer);
-      if (ch.onSuccess) ch.onSuccess(fastAnswer);
-    } else if (ch.onFail) {
-      ch.onFail();
-    }
-  }, 1250);
 }
 
 /* ============================================================================
-7. WAVE SPAWNING, TOWER BUILD/UPGRADE & SIMULATION LOOP
+7. WAVE SPAWNING (ALL AVAILABLE SUBJECTS MIXED FROM WAVE 1), TOWER BUILD/UPGRADE & SIMULATION LOOP
    ============================================================================ */
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
@@ -1014,13 +1207,26 @@ function beginWave() {
   waveBtn.disabled = true;
   waveBtn.textContent = state.mode === "test90" ? `Wave ${state.wave} Running (90s)...` : `Wave ${state.wave} In Progress...`;
   state.spawnQueue = [];
+
   const activePath = getActivePath();
   const isTest90 = state.mode === "test90";
+  const subjects = getAvailableSubjectKeys();
+  const mixPool = subjects.length > 0 ? subjects : ["maths"];
 
-  // Smooth Wave 1 -> Wave 2 -> Wave 3+ progression curve
+  const pickMixedSubject = (idx) => {
+    if (idx < mixPool.length) return mixPool[idx];
+    return mixPool[Math.floor(Math.random() * mixPool.length)];
+  };
+
   if (!isTest90 && !state.endless && state.wave === 1) {
-    for (let i = 0; i < 4; i++) {
+    const count = Math.max(4, mixPool.length * 2);
+    for (let i = 0; i < count; i++) {
+      const subKey = pickMixedSubject(i);
+      const spec = state.activeTowers[subKey] || BASE_TOWER_SPECS[subKey];
       state.spawnQueue.push({
+        subject: subKey,
+        subjectLabel: spec?.label || subKey.toUpperCase(),
+        color: spec?.primary || "#fb923c",
         hp: 26,
         maxHp: 26,
         speed: 26,
@@ -1034,8 +1240,14 @@ function beginWave() {
     }
     state.spawnDelay = 0.35;
   } else if (!isTest90 && !state.endless && state.wave === 2) {
-    for (let i = 0; i < 6; i++) {
+    const count = Math.max(6, mixPool.length * 2);
+    for (let i = 0; i < count; i++) {
+      const subKey = pickMixedSubject(i);
+      const spec = state.activeTowers[subKey] || BASE_TOWER_SPECS[subKey];
       state.spawnQueue.push(applyEnemyKind({
+        subject: subKey,
+        subjectLabel: spec?.label || subKey.toUpperCase(),
+        color: spec?.primary || "#fb923c",
         hp: 40,
         maxHp: 40,
         speed: 34,
@@ -1051,11 +1263,14 @@ function beginWave() {
   } else {
     const isBossWave = state.wave % 3 === 0;
     const powerScale = Math.max(1, state.wave - (isTest90 ? 0 : 1));
-    const count = isTest90
+    const baseCount = isTest90
       ? (isBossWave ? 5 + state.wave : 5 + Math.round(state.wave * 1.4))
       : (isBossWave ? 5 + state.wave : 5 + Math.round(state.wave * 1.7));
+    const count = Math.max(baseCount, mixPool.length);
 
     for (let i = 0; i < count; i++) {
+      const subKey = pickMixedSubject(i);
+      const spec = state.activeTowers[subKey] || BASE_TOWER_SPECS[subKey];
       const boss = isBossWave && i === count - 1;
       const miniGuard = isBossWave && i === count - 2 && state.wave >= 6;
       const baseHp = boss
@@ -1068,6 +1283,9 @@ function beginWave() {
         : Math.min(115, (isTest90 ? 38 : 30) + powerScale * 5.2);
 
       const foe = {
+        subject: subKey,
+        subjectLabel: spec?.label || subKey.toUpperCase(),
+        color: spec?.primary || "#fb923c",
         hp,
         maxHp: hp,
         speed,
@@ -1128,10 +1346,10 @@ function pushStormBolt(x, y, color) {
   });
 }
 
+// 100-Mana Ultimate Storm reduces every active enemy's HP down to 10%
 function triggerUltimateStorm() {
   if (state.mana < STORM_MANA_COST || state.modalOpen || state.submittingScore) return;
-  const subjects = Object.keys(state.activeTowers);
-  const pickedSub = subjects[Math.floor(Math.random() * subjects.length)] || "cs";
+  const pickedSub = getRandomAvailableSubject();
 
   openQuestionPrompt({
     subject: pickedSub,
@@ -1158,8 +1376,10 @@ function triggerUltimateStorm() {
       });
 
       state.demons.forEach((d, idx) => {
-        const dmg = d.isBoss ? 72 : 95;
-        damageDemon(d, dmg);
+        const tenPctHp = Math.max(1, Math.round(d.maxHp * 0.1));
+        const prevHp = d.hp;
+        d.hp = Math.min(d.hp, tenPctHp);
+        d.shield = 0;
         d.hitFlash = 0.28;
         d.freezeTimer = Math.max(d.freezeTimer || 0, 0.75);
 
@@ -1175,7 +1395,8 @@ function triggerUltimateStorm() {
           color: "#fde047"
         });
         spawnBurst(d.x, d.y, "#e879f9", 22);
-        spawnPopup(d.x, d.y - 22, `⚡ -${dmg}`, "#f0abfc");
+        const reducedBy = Math.max(0, prevHp - d.hp);
+        spawnPopup(d.x, d.y - 22, `⚡ 10% HP (-${reducedBy})`, "#f0abfc");
       });
 
       if (state.demons.length === 0) {
@@ -1186,7 +1407,7 @@ function triggerUltimateStorm() {
       }
 
       state.score += 75;
-      spawnPopup(440, 175, "⚡ CATACLYSMIC ARCANE STORM! (-100 MANA)", "#f0abfc");
+      spawnPopup(440, 175, "⚡ ULTIMATE STORM! FOES REDUCED TO 10% HP", "#f0abfc");
       refreshHud(true);
     }
   });
@@ -1198,17 +1419,24 @@ function handleBoardClick(evt) {
   const px = (evt.clientX - rect.left) * (canvas.width / rect.width);
   const py = (evt.clientY - rect.top) * (canvas.height / rect.height);
 
+  // Check universal Castle Cannon click on the castle
+  if (Math.hypot(px - CASTLE_ANCHOR.x, py - (CASTLE_ANCHOR.y - 25)) <= 46) {
+    handleCastleCannonAction();
+    return;
+  }
+
   const hitR = padHitRadius();
+  const maxLvl = getMaxTowerLevel();
+
   for (let idx = 0; idx < BUILD_PADS.length; idx++) {
     const pad = BUILD_PADS[idx];
     if (Math.hypot(px - pad.x, py - pad.y) <= hitR) {
       const existing = state.towers.find(t => t.padIndex === idx);
 
       if (existing) {
-        const maxLvl = getMaxTowerLevel(existing.subject);
         if (existing.level >= maxLvl) {
-          const hint = (!state.endless && isExtraSubjectCannon(existing.subject))
-            ? "MAX LV.3 (LV.5 IN ENDLESS)"
+          const hint = !state.endless
+            ? "MAX LV.3 (LV.9 IN ENDLESS)"
             : `MAX LEVEL (${maxLvl})`;
           spawnPopup(existing.x, existing.y - 22, hint, existing.primary);
           return;
@@ -1217,13 +1445,13 @@ function handleBoardClick(evt) {
         const nextLvl = existing.level + 1;
         openQuestionPrompt({
           subject: existing.subject,
-          headerText: `UPGRADE ${cfg.label.toUpperCase()} → LV.${nextLvl}${nextLvl >= 4 ? " (ENDLESS OVERDRIVE)" : ""}`,
+          headerText: `UPGRADE ${cfg.label.toUpperCase()} → LV.${nextLvl}`,
           onSuccess: (swift) => {
-            existing.level++;
+            existing.level = nextLvl;
             existing.range = getTowerRangeForLevel(cfg, existing.level);
-            const endlessScale = existing.level >= 4 ? 1.45 : 1;
-            existing.damage += Math.round(((cfg.upgradeDmgBonus || 9) + (swift ? 4 : 0)) * endlessScale);
-            existing.fireRate = Math.max(0.26, existing.fireRate * (cfg.hasRepoBoost ? 0.82 : 0.86));
+            const endlessScale = existing.level >= 4 ? 1.35 : 1;
+            existing.damage += Math.round(((cfg.upgradeDmgBonus || 12) + (swift ? 4 : 0)) * endlessScale);
+            existing.fireRate = Math.max(0.24, existing.fireRate * 0.86);
             AudioCue.build();
             spawnBurst(existing.x, existing.y, existing.primary, existing.level >= 4 ? 26 : 18);
             spawnPopup(existing.x, existing.y - 24, `LV.${existing.level} • RANGE ${existing.range}`, existing.primary);
@@ -1232,16 +1460,14 @@ function handleBoardClick(evt) {
         return;
       }
 
-      const cfg = state.activeTowers[state.selectedSubject];
-      if (!cfg) {
-        spawnPopup(pad.x, pad.y - 20, "No Subject Tile Selected", "#fb7185");
+      if (state.selectedSubject === CASTLE_CANNON_KEY) {
+        handleCastleCannonAction();
         return;
       }
 
-      const deployedOfSubject = getDeployedCountForSubject(cfg.key);
-
-      if (deployedOfSubject >= MAX_CANNONS_PER_SUBJECT) {
-        spawnPopup(pad.x, pad.y - 20, `MAX ${MAX_CANNONS_PER_SUBJECT} ${cfg.label.toUpperCase()}!`, "#fb7185");
+      const cfg = state.activeTowers[state.selectedSubject];
+      if (!cfg) {
+        spawnPopup(pad.x, pad.y - 20, "No Subject Tile Selected", "#fb7185");
         return;
       }
 
@@ -1252,9 +1478,9 @@ function handleBoardClick(evt) {
 
       openQuestionPrompt({
         subject: cfg.key,
-        headerText: `BUILD ${cfg.label.toUpperCase()} (${cfg.cost}g • ${deployedOfSubject + 1}/${MAX_CANNONS_PER_SUBJECT})`,
+        headerText: `BUILD ${cfg.label.toUpperCase()} (${cfg.cost}g)`,
         onSuccess: (swift) => {
-          if (state.gold < cfg.cost || getDeployedCountForSubject(cfg.key) >= MAX_CANNONS_PER_SUBJECT) return;
+          if (state.gold < cfg.cost) return;
           state.gold -= cfg.cost;
           const startRange = getTowerRangeForLevel(cfg, 1);
           state.towers.push({
@@ -1347,7 +1573,7 @@ function stepSimulation(dt) {
     if (d.hp <= 0) {
       state.gold += d.goldReward;
       state.score += d.scoreReward;
-      spawnBurst(d.x, d.y, d.isBoss ? "#fb7185" : (d.isFlyer ? "#5eead4" : "#fb923c"), d.isBoss ? 22 : 12);
+      spawnBurst(d.x, d.y, d.color || "#fb923c", d.isBoss ? 22 : 12);
       spawnPopup(d.x, d.y - 16, `+${d.goldReward} gold`, "#fde047", 15);
       state.demons.splice(i, 1);
       refreshHud(true);
@@ -1385,6 +1611,7 @@ function stepSimulation(dt) {
     }
   }
 
+  // Subject cannons fire strictly at matching subject demons within range
   state.towers.forEach(t => {
     t.cooldown -= dt;
     if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 5);
@@ -1397,46 +1624,49 @@ function stepSimulation(dt) {
         t.recoil = 1;
         AudioCue.shoot();
 
-        if (t.subject === "science" || t.subject === "cs" || isExtraSubjectCannon(t.subject)) {
-          damageDemon(foe, t.damage);
-          foe.hitFlash = 0.12;
-          spawnBurst(foe.x, foe.y, t.primary, 6);
-          state.zapArcs.push({ x1: t.x, y1: t.y, x2: foe.x, y2: foe.y, color: t.primary, life: 0.14 });
-
-          const maxChains = t.level >= 5 ? 4 : (t.level === 4 ? 3 : (t.level >= 3 ? 2 : (t.level === 2 ? 1 : 0)));
-          if (maxChains > 0) {
-            const chainRadius = t.level >= 4 ? 120 : 95;
-            const chainTargets = state.demons
-              .filter(other => other !== foe && canHitDemon(t.subject, other) && Math.hypot(other.x - foe.x, other.y - foe.y) <= chainRadius)
-              .slice(0, maxChains);
-
-            let prevPt = foe;
-            chainTargets.forEach(neighbor => {
-              const chainMult = t.level >= 5 ? 0.85 : (t.level >= 3 ? 0.72 : 0.55);
-              const chainDmg = Math.round(t.damage * chainMult);
-              damageDemon(neighbor, chainDmg);
-              neighbor.hitFlash = 0.12;
-              state.zapArcs.push({
-                x1: prevPt.x, y1: prevPt.y, x2: neighbor.x, y2: neighbor.y, color: t.accent, life: 0.14
-              });
-              prevPt = neighbor;
-            });
-          }
-        } else {
-          state.projectiles.push({
-            x: t.x,
-            y: t.y,
-            target: foe,
-            speed: t.subject === "gk" ? 540 : 385,
-            damage: t.damage,
-            level: t.level,
-            subject: t.subject,
-            color: t.primary
-          });
-        }
+        state.projectiles.push({
+          x: t.x,
+          y: t.y,
+          target: foe,
+          speed: 430,
+          damage: t.damage,
+          level: t.level,
+          subject: t.subject,
+          color: t.primary
+        });
       }
     }
   });
+
+  // Universal Castle Cannon fires at any demon within wide castle range
+  if (state.castleCannonInstalled) {
+    state.castleCannonCooldown -= dt;
+    if (state.castleCannonRecoil > 0) {
+      state.castleCannonRecoil = Math.max(0, state.castleCannonRecoil - dt * 5);
+    }
+    const castleRange = Math.min(460, 260 + (state.castleCannonLevel - 1) * 25);
+    const anyFoe = state.demons.find(
+      d => Math.hypot(d.x - CASTLE_ANCHOR.x, d.y - (CASTLE_ANCHOR.y - 25)) <= castleRange
+    );
+    if (anyFoe) {
+      state.castleCannonAngle = Math.atan2(anyFoe.y - (CASTLE_ANCHOR.y - 25), anyFoe.x - CASTLE_ANCHOR.x);
+      if (state.castleCannonCooldown <= 0) {
+        state.castleCannonCooldown = Math.max(0.32, 0.85 - (state.castleCannonLevel - 1) * 0.06);
+        state.castleCannonRecoil = 1;
+        AudioCue.shoot();
+        state.projectiles.push({
+          x: CASTLE_ANCHOR.x,
+          y: CASTLE_ANCHOR.y - 25,
+          target: anyFoe,
+          speed: 490,
+          damage: 16 + (state.castleCannonLevel - 1) * 10,
+          level: state.castleCannonLevel,
+          subject: CASTLE_CANNON_KEY,
+          color: "#fde047"
+        });
+      }
+    }
+  }
 
   for (let i = state.projectiles.length - 1; i >= 0; i--) {
     const p = state.projectiles[i];
@@ -1456,19 +1686,19 @@ function stepSimulation(dt) {
 
       if (p.subject === "maths" && p.level >= 2) {
         const splashRad = p.level >= 3 ? 76 : 56;
-        const splashDmg = Math.round(p.damage * (p.level >= 3 ? 0.62 : 0.45));
+        const splashDmg = Math.round(p.damage * 0.55);
         state.demons.forEach(other => {
-          if (other !== p.target && !other.isFlyer && Math.hypot(other.x - p.target.x, other.y - p.target.y) <= splashRad) {
+          if (other !== p.target && canHitDemon("maths", other) && Math.hypot(other.x - p.target.x, other.y - p.target.y) <= splashRad) {
             damageDemon(other, splashDmg);
             other.hitFlash = 0.1;
           }
         });
       } else if (p.subject === "grammar") {
-        p.target.slowTimer = BASE_TOWER_SPECS.grammar.slowDuration + (p.level - 1) * 0.45;
-        p.target.slowStrength = p.level >= 3 ? 0.40 : (p.level === 2 ? 0.56 : 0.72);
+        p.target.slowTimer = BASE_TOWER_SPECS.grammar.slowDuration + (p.level - 1) * 0.4;
+        p.target.slowStrength = p.level >= 3 ? 0.42 : 0.62;
         spawnPopup(p.target.x, p.target.y - 24, "SLOWED", "#86efac");
       } else if (p.subject === "gk") {
-        const freezeDur = p.level >= 3 ? 1.4 : (p.level === 2 ? 0.95 : 0.6);
+        const freezeDur = Math.min(1.6, 0.6 + (p.level - 1) * 0.25);
         p.target.freezeTimer = Math.max(p.target.freezeTimer || 0, freezeDur);
         spawnPopup(p.target.x, p.target.y - 24, `FROZEN ${freezeDur.toFixed(1)}s`, "#e9d5ff");
       }
@@ -1525,11 +1755,19 @@ function stepSimulation(dt) {
 function completeWaveStep() {
   const finishedWave = state.wave;
   state.waveClearedCount++;
+  const cls = Number(state.user?.classNum || 10);
+  const moralAvailable = state.questions.some(
+    q => Number(q.class) === cls && canonicalSubject(q.subject) === "moral"
+  );
+
+  if (!moralAvailable) {
+    afterWaveMoralStep(finishedWave);
+    return;
+  }
 
   openQuestionPrompt({
     subject: "moral",
-    headerText: "⚖️ MORAL EDUCATION • UNTIMED CHECK",
-    untimed: true,
+    headerText: "⚖️ MORAL EDUCATION • 90S CHECK",
     onSuccess: () => {
       afterWaveMoralStep(finishedWave);
     },
@@ -1718,7 +1956,7 @@ function drawScene() {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  drawCastleRetro3D(802, 162, 58, 118);
+  drawCastleRetro3D(773, 162, 58, 118);
 
   BUILD_PADS.forEach((pad, idx) => {
     const built = state.towers.find(t => t.padIndex === idx);
@@ -1847,7 +2085,6 @@ function drawScene() {
   ctx.globalAlpha = 1;
 
   if (state.stormFlash > 0) {
-    // White strike flash first, then a fading violet glow
     if (state.stormFlash > 0.62) {
       ctx.fillStyle = `rgba(255, 255, 255, ${((state.stormFlash - 0.62) * 3.2).toFixed(2)})`;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1905,7 +2142,6 @@ function drawCastleRetro3D(x, y, w, h) {
   ctx.strokeStyle = "#060b18";
   ctx.lineWidth = 1.2;
 
-  // Side towers
   const towerW = 16;
   [x - 10, x + w - 6].forEach((tx, i) => {
     const ty = y - 6;
@@ -1929,9 +2165,8 @@ function drawCastleRetro3D(x, y, w, h) {
     ctx.fillRect(tx + 5, ty + 52, 6, 9);
   });
 
-  // Main keep
   ctx.fillStyle = stone(x, y, w, h);
-  ctx.strokeStyle = "#fbbf24";
+  ctx.strokeStyle = state.hoveredCastle ? "#ffffff" : "#fbbf24";
   ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 4);
@@ -1943,23 +2178,6 @@ function drawCastleRetro3D(x, y, w, h) {
   ctx.fillStyle = "#2d4585";
   battlements(x + 2, y, w - 4, 4);
 
-  // Brick pattern
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-  ctx.lineWidth = 1;
-  for (let rowY = y + 12, row = 0; rowY < y + h - 4; rowY += 12, row++) {
-    ctx.beginPath();
-    ctx.moveTo(x + 2, rowY);
-    ctx.lineTo(x + w - 2, rowY);
-    ctx.stroke();
-    for (let bx = x + (row % 2 ? 8 : 15); bx < x + w - 2; bx += 15) {
-      ctx.beginPath();
-      ctx.moveTo(bx, rowY - 12);
-      ctx.lineTo(bx, rowY);
-      ctx.stroke();
-    }
-  }
-
-  // Windows
   const glow = 0.65 + 0.35 * Math.sin(t * 3.8);
   ctx.fillStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
   [x + 13, x + w - 23].forEach(wx => {
@@ -1972,7 +2190,6 @@ function drawCastleRetro3D(x, y, w, h) {
     ctx.fill();
   });
 
-  // Gate with portcullis
   const gx = x + w / 2 - 12;
   const gy = y + h - 34;
   ctx.fillStyle = "#050913";
@@ -1986,16 +2203,7 @@ function drawCastleRetro3D(x, y, w, h) {
   ctx.strokeStyle = "#fbbf24";
   ctx.lineWidth = 1.6;
   ctx.stroke();
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.7)";
-  ctx.lineWidth = 1.2;
-  for (let px = gx + 5; px < gx + 24; px += 5) {
-    ctx.beginPath(); ctx.moveTo(px, gy + 3); ctx.lineTo(px, y + h); ctx.stroke();
-  }
-  for (let py = gy + 10; py < y + h; py += 7) {
-    ctx.beginPath(); ctx.moveTo(gx + 1, py); ctx.lineTo(gx + 23, py); ctx.stroke();
-  }
 
-  // Cracks as HP drops
   if (hpRatio < 0.7) {
     ctx.strokeStyle = "rgba(2, 6, 16, 0.85)";
     ctx.lineWidth = 1.6;
@@ -2007,21 +2215,35 @@ function drawCastleRetro3D(x, y, w, h) {
     ctx.stroke();
   }
 
-  // Flag
-  const waveOffset = Math.sin(t * 6.5) * 3.5;
-  ctx.strokeStyle = "#f1f5f9";
-  ctx.lineWidth = 2;
+  // Mounted Castle Cannon on top of the keep
+  const cx = CASTLE_ANCHOR.x;
+  const cy = CASTLE_ANCHOR.y - 25;
+  const recoil = (state.castleCannonRecoil || 0) * 4;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(state.castleCannonAngle);
+  ctx.translate(-recoil, 0);
+  ctx.fillStyle = "#fde047";
+  ctx.fillRect(3, -5, 18, 10);
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(3, -5, 18, 10);
+  ctx.restore();
+
   ctx.beginPath();
-  ctx.moveTo(x + w * 0.5, y - 7);
-  ctx.lineTo(x + w * 0.5, y - 30);
-  ctx.stroke();
-  ctx.fillStyle = "#38bdf8";
-  ctx.beginPath();
-  ctx.moveTo(x + w * 0.5, y - 30);
-  ctx.quadraticCurveTo(x + w * 0.5 + 10, y - 30 + waveOffset, x + w * 0.5 + 20, y - 24 + waveOffset);
-  ctx.quadraticCurveTo(x + w * 0.5 + 10, y - 18 - waveOffset, x + w * 0.5, y - 18);
-  ctx.closePath();
+  ctx.arc(cx, cy, state.castleCannonInstalled ? 12 : 9, 0, Math.PI * 2);
+  ctx.fillStyle = state.castleCannonInstalled ? "#fbbf24" : "rgba(251, 191, 36, 0.25)";
   ctx.fill();
+  ctx.strokeStyle = "#fde047";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  if (state.castleCannonInstalled) {
+    ctx.fillStyle = "#040914";
+    ctx.font = "900 9px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`C${state.castleCannonLevel}`, cx, cy + 3);
+  }
 
   // Castle HP bar
   const barW = w + 12;
@@ -2073,42 +2295,11 @@ function drawTowerRetro3D(t) {
   ctx.rotate(t.angle);
   ctx.translate(-recoilOffset, 0);
 
-  if (t.subject === "maths") {
-    ctx.fillStyle = t.accent;
-    ctx.fillRect(4, -5.5, 17, 11);
-    ctx.strokeStyle = "#060b18";
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(4, -5.5, 17, 11);
-    ctx.fillStyle = t.primary;
-    ctx.fillRect(17, -6.8, 5, 13.6);
-  } else if (t.subject === "science" || t.subject === "cs" || isExtraSubjectCannon(t.subject)) {
-    ctx.fillStyle = t.accent;
-    ctx.fillRect(4, -3.5, 16, 7);
-    ctx.beginPath();
-    ctx.arc(14, 0, 4.8, 0, Math.PI * 2);
-    ctx.fillStyle = t.primary;
-    ctx.fill();
-  } else if (t.subject === "grammar") {
-    ctx.strokeStyle = t.accent;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(4, -5.5);
-    ctx.lineTo(21, -2);
-    ctx.moveTo(4, 5.5);
-    ctx.lineTo(21, 2);
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = t.accent;
-    ctx.beginPath();
-    ctx.moveTo(4, -5.5);
-    ctx.lineTo(23, 0);
-    ctx.lineTo(4, 5.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#060b18";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  }
+  ctx.fillStyle = t.accent;
+  ctx.fillRect(4, -5, 17, 10);
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(4, -5, 17, 10);
   ctx.restore();
 
   ctx.beginPath();
@@ -2146,112 +2337,42 @@ function drawEnemyBars(d, cx, topY) {
   }
 }
 
-function enemyBodyGradient(d, cx, cy, radius, isFrozen) {
-  const g = ctx.createRadialGradient(cx - radius * 0.35, cy - radius * 0.35, 2, cx, cy, radius);
-  if (d.hitFlash > 0) { g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#fda4af"); }
-  else if (isFrozen) { g.addColorStop(0, "#e0f2fe"); g.addColorStop(1, "#0284c7"); }
-  else if (d.slowTimer > 0) { g.addColorStop(0, "#86efac"); g.addColorStop(1, "#15803d"); }
-  else if (d.isBoss) { g.addColorStop(0, "#fda4af"); g.addColorStop(1, "#9f1239"); }
-  else if (d.isFlyer) { g.addColorStop(0, "#99f6e4"); g.addColorStop(1, "#0f766e"); }
-  else if (d.isBrute) { g.addColorStop(0, "#cbd5e1"); g.addColorStop(1, "#475569"); }
-  else if (d.isScout) { g.addColorStop(0, "#fde047"); g.addColorStop(1, "#b45309"); }
-  else { g.addColorStop(0, "#fdba74"); g.addColorStop(1, "#c2410c"); }
-  return g;
-}
-
 function drawDemonRetro3D(d) {
   const isFrozen = (d.freezeTimer || 0) > 0;
   const bob = isFrozen ? 0 : Math.sin(state.worldTime * 8.5 + d.x * 0.04) * 2.5;
   const radius = d.isBoss ? 21 : (d.isBrute ? 16 : (d.isScout ? 11 : 13));
-  const lift = d.isFlyer ? 22 : 0;
+  const lift = d.isFlyer ? 16 : 0;
   const cx = d.x;
   const cy = d.y + bob - lift;
 
   ctx.save();
-  // Ground shadow (smaller and fainter for flyers)
-  ctx.fillStyle = d.isFlyer ? "rgba(0, 0, 0, 0.32)" : "rgba(0, 0, 0, 0.5)";
+  ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
   ctx.beginPath();
-  ctx.ellipse(d.x, d.y + radius + 3, radius * (d.isFlyer ? 0.7 : 0.95), radius * 0.38, 0, 0, Math.PI * 2);
+  ctx.ellipse(d.x, d.y + radius + 3, radius * 0.9, radius * 0.36, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  if (d.isScout && !isFrozen) {
-    ctx.strokeStyle = "rgba(253, 224, 71, 0.45)";
-    ctx.lineWidth = 2;
-    for (let k = 0; k < 3; k++) {
-      ctx.beginPath();
-      ctx.moveTo(cx - radius - 4 - k * 2, cy - 5 + k * 5);
-      ctx.lineTo(cx - radius - 14 - k * 3, cy - 5 + k * 5);
-      ctx.stroke();
-    }
-  }
-
-  if (d.isFlyer) {
-    const flap = isFrozen ? 0.3 : Math.sin(state.worldTime * 16 + d.flap) * 0.6;
-    ctx.fillStyle = isFrozen ? "#bae6fd" : "rgba(94, 234, 212, 0.85)";
-    ctx.strokeStyle = "#042f2e";
-    ctx.lineWidth = 1.2;
-    [-1, 1].forEach(side => {
-      ctx.beginPath();
-      ctx.moveTo(cx + side * 5, cy);
-      ctx.quadraticCurveTo(cx + side * 22, cy - 18 * (0.6 + flap), cx + side * 28, cy - 2 - 10 * flap);
-      ctx.quadraticCurveTo(cx + side * 16, cy + 4, cx + side * 5, cy + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    });
-  } else {
-    // Horns
-    ctx.fillStyle = isFrozen ? "#bae6fd" : (d.isBrute ? "#e2e8f0" : "#fca5a5");
-    [-1, 1].forEach(side => {
-      ctx.beginPath();
-      ctx.moveTo(cx + side * 7, cy - radius + 3);
-      ctx.lineTo(cx + side * (radius * 0.85), cy - radius - 7);
-      ctx.lineTo(cx + side * 2, cy - radius + 1);
-      ctx.fill();
-    });
-  }
-
-  ctx.fillStyle = enemyBodyGradient(d, cx, cy, radius, isFrozen);
-  ctx.strokeStyle = isFrozen ? "#7dd3fc" : "#ffffff";
+  ctx.fillStyle = d.hitFlash > 0 ? "#ffffff" : (isFrozen ? "#7dd3fc" : (d.color || "#fb923c"));
+  ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   if (d.isBrute) {
     ctx.roundRect(cx - radius, cy - radius, radius * 2, radius * 2, 5);
-  } else if (d.isScout) {
-    ctx.ellipse(cx, cy, radius * 1.25, radius * 0.85, 0, 0, Math.PI * 2);
   } else {
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   }
   ctx.fill();
   ctx.stroke();
 
-  if (d.isBrute) {
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(cx - radius + 3, cy + 4); ctx.lineTo(cx + radius - 3, cy + 4);
-    ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + radius - 2);
-    ctx.stroke();
-  }
-
-  // Eyes
-  ctx.fillStyle = d.isBoss ? "#fde047" : "#090d16";
+  ctx.fillStyle = "#090d16";
   ctx.fillRect(cx - 5, cy - 3, 3, 3);
   ctx.fillRect(cx + 2, cy - 3, 3, 3);
 
-  // Shield bubble
-  if (d.shield > 0) {
-    const pulse = 0.35 + 0.2 * Math.sin(state.worldTime * 6 + d.x * 0.05);
-    ctx.strokeStyle = `rgba(147, 197, 253, ${(pulse + 0.3).toFixed(2)})`;
-    ctx.fillStyle = `rgba(96, 165, 250, ${(pulse * 0.35).toFixed(2)})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius + 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "900 8px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(String(d.subject || "").toUpperCase().slice(0, 5), cx, cy + 8);
 
-  drawEnemyBars(d, cx, cy - radius - (d.shield > 0 ? 8 : 4));
+  drawEnemyBars(d, cx, cy - radius - 4);
   ctx.restore();
 }
 
@@ -2298,6 +2419,7 @@ function refreshHud(animateDeltas = true) {
   document.getElementById("hudTierBadge").textContent = tierLabel(computeTier());
   document.getElementById("stormBtn").disabled = state.mana < STORM_MANA_COST;
   document.getElementById("repairHpBtn").disabled = state.gold < REPAIR_GOLD_COST;
+  document.getElementById("castleBurstBtn").disabled = state.gold < CASTLE_BURST_GOLD_COST;
   document.getElementById("buyManaBtn").disabled = state.gold < MANA_GOLD_COST || state.mana >= MANA_CAP;
 
   if (animateDeltas) {
@@ -2377,13 +2499,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     const py = (evt.clientY - rect.top) * (canvas.height / rect.height);
     const hitR = padHitRadius();
     state.hoveredPad = BUILD_PADS.findIndex(p => Math.hypot(px - p.x, py - p.y) <= hitR);
+    state.hoveredCastle = Math.hypot(px - CASTLE_ANCHOR.x, py - (CASTLE_ANCHOR.y - 25)) <= 46;
   });
 
   canvas.addEventListener("click", handleBoardClick);
   document.getElementById("startWaveBtn").addEventListener("click", beginWave);
+  document.getElementById("castleBurstBtn").addEventListener("click", triggerCastleScreenBurst);
   document.getElementById("repairHpBtn").addEventListener("click", handleRepairCastleHp);
   document.getElementById("buyManaBtn").addEventListener("click", handleBuyMana);
   document.getElementById("stormBtn").addEventListener("click", triggerUltimateStorm);
+  document.getElementById("continueQuestionBtn").addEventListener("click", finishQuestionModal);
 
   document.getElementById("refreshBoardBtn").addEventListener("click", async () => {
     await loadQuestionBank(true);
