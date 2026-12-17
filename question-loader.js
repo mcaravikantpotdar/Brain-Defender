@@ -14,6 +14,10 @@ export function canonicalSubject(rawVal) {
   const s = String(rawVal || "").toLowerCase().trim();
   if (!s) return "general";
 
+  if (/\b(moral|moral\s*education|moral\s*science|value|ethics|civics|नैतिक)\b/i.test(s)) {
+    return "moral";
+  }
+
   if (
     /\b(pl\/?sql|sql|dbms|rdbms|database|cursor|trigger|stored\s*procedure|function|package|exception|sqlplus|oracle|python|java|c\+\+|html|css|javascript|algorithm|flowchart|network|cyber|comp\.?\s*sc\.?|computer|it|web\s*design|php)\b/i.test(s) ||
     s === "cs"
@@ -27,10 +31,6 @@ export function canonicalSubject(rawVal) {
 
   if (/\b(sci|science|physics|chemistry|biology|विज्ञान|भौतिक|रसायन|जीव)\b/i.test(s)) {
     return "science";
-  }
-
-  if (/\b(moral|value|ethics|civics|नैतिक)\b/i.test(s)) {
-    return "moral";
   }
 
   if (/\b(gk|general\s*knowledge|social|sst|history|geography|सामान्य\s*ज्ञान)\b/i.test(s)) {
@@ -265,7 +265,6 @@ export async function fetchGitHubClassQuestions(forceRefresh = false) {
 }
 
 export async function loadCombinedQuestionBank(forceRefresh = false, isDemo = false) {
-  // Intentionally ignore local questions.json and read only from Multi-Class-Quiz
   let repoItems = [];
   try {
     repoItems = await fetchGitHubClassQuestions(forceRefresh);
