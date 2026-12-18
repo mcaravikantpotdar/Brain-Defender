@@ -1,11 +1,7 @@
 /* ============================================================================
    BRAIN DEFENDER — GAME.JS
-   Flat 90s question timer, post-answer review with Continue button until timer
-   expires, strict per-class Moral Education JSON loading without cross-subject
-   fallback, unlimited cannons per subject across 8 pads + 1 universal Castle
-   Cannon, 1-to-1 subject demon matching, mixed subjects from Wave 1, uniform
-   Lv. 1–3 main / Lv. 4–9 Endless upgrade caps, 10% HP Ultimate Storm, and
-   1000g screen-wide Castle Cannon burst.
+   Core simulation, economy, Wellbeing gate, Shiv-Tandav, 60s subject lock,
+   targeting modes, bonus DOT/ELC quizzes, audio unlock, and save/restore.
    ============================================================================ */
 
 import {
@@ -22,25 +18,42 @@ import {
 const VICTORY_WAVE = 6;
 const WAVE_CLOCK_SECONDS = 90;
 const QUESTION_TIMER_SECONDS = 90;
-const STORM_MANA_COST = 100;
-const REPAIR_GOLD_COST = 100;
-const REPAIR_HP_GAIN = 100;
-const CASTLE_BURST_GOLD_COST = 1000;
-const MANA_GOLD_COST = 50;
-const MANA_GAIN = 25;
-const MANA_CAP = 100;
+
+const CASTLE_MAX_HP = 1000;
+const STARTING_GOLD = 120;
+const STARTING_SHAKTI = 80;
+const SHAKTI_CAP = 100;
+const STORM_SHAKTI_COST = 100;
+const SHAKTI_REFILL_COST = 100;
+
+const TANDAV_RELOAD_COST = 1000;
+const TANDAV_SEGMENTS = 4;
+const TANDAV_BURST_PCT = 0.5;
+
+const BONUS_QUIZ_GOLD = 10;
+const SUBJECT_LOCK_SECONDS = 60;
+const BASE_CANNON_COST = 20;
+const UPGRADE_CANNON_STEP = 10;
 const CASTLE_CANNON_KEY = "castle";
+
+const TARGET_MODES = ["first", "strongest", "weakest", "closest"];
+const TARGET_LABELS = {
+  first: "First",
+  strongest: "Strongest",
+  weakest: "Weakest",
+  closest: "Closest"
+};
 
 const BASE_TOWER_SPECS = {
   maths: {
     key: "maths",
     label: "Maths Cannon",
     roleTag: "Maths Target",
-    shortDesc: "Destroys Maths demons • Splash on higher levels",
-    cost: 40,
-    range: 108,
-    rangeStep: 24,
-    fireRate: 1.05,
+    shortDesc: "Maths demons • Splash on higher levels",
+    cost: BASE_CANNON_COST,
+    range: 112,
+    rangeStep: 22,
+    fireRate: 1.0,
     damage: 14,
     primary: "#fbbf24",
     accent: "#fef08a"
@@ -49,12 +62,12 @@ const BASE_TOWER_SPECS = {
     key: "science",
     label: "Science Tesla",
     roleTag: "Science Target",
-    shortDesc: "Destroys Science demons • Chain arc",
-    cost: 45,
-    range: 108,
-    rangeStep: 24,
+    shortDesc: "Science demons • High-voltage arc",
+    cost: BASE_CANNON_COST,
+    range: 114,
+    rangeStep: 22,
     fireRate: 0.78,
-    damage: 12,
+    damage: 13,
     primary: "#38bdf8",
     accent: "#bae6fd"
   },
@@ -62,14 +75,14 @@ const BASE_TOWER_SPECS = {
     key: "grammar",
     label: "Grammar Gale",
     roleTag: "Grammar Target",
-    shortDesc: "Destroys Grammar demons • Slows targets",
-    cost: 35,
-    range: 108,
-    rangeStep: 24,
-    fireRate: 0.95,
-    damage: 11,
+    shortDesc: "Grammar demons • Slows targets",
+    cost: BASE_CANNON_COST,
+    range: 112,
+    rangeStep: 22,
+    fireRate: 0.94,
+    damage: 12,
     slowDuration: 2.6,
-    slowFactor: 0.72,
+    slowFactor: 0.7,
     primary: "#22c55e",
     accent: "#86efac"
   },
@@ -77,11 +90,11 @@ const BASE_TOWER_SPECS = {
     key: "gk",
     label: "GK Cryo-Prism",
     roleTag: "GK Target",
-    shortDesc: "Destroys GK demons • Brief freeze",
-    cost: 50,
-    range: 126,
-    rangeStep: 25,
-    fireRate: 1.2,
+    shortDesc: "GK demons • Brief freeze",
+    cost: BASE_CANNON_COST,
+    range: 128,
+    rangeStep: 24,
+    fireRate: 1.15,
     damage: 15,
     freezeBase: 0.6,
     primary: "#c084fc",
@@ -91,14 +104,27 @@ const BASE_TOWER_SPECS = {
     key: "cs",
     label: "Comp. Sc. Node",
     roleTag: "CS Target",
-    shortDesc: "Destroys CS demons • Lv. 4–9 in Endless Mode",
-    cost: 42,
-    range: 114,
-    rangeStep: 24,
-    fireRate: 0.74,
-    damage: 13,
+    shortDesc: "CS demons • Lv. 3 main / Lv. 9 Endless",
+    cost: BASE_CANNON_COST,
+    range: 116,
+    rangeStep: 22,
+    fireRate: 0.75,
+    damage: 14,
     primary: "#2dd4bf",
     accent: "#99f6e4"
+  },
+  pol_sc: {
+    key: "pol_sc",
+    label: "Pol. Sc. Bastion",
+    roleTag: "Pol. Sc. Target",
+    shortDesc: "Pol. Sc. demons • Precision bolts",
+    cost: BASE_CANNON_COST,
+    range: 116,
+    rangeStep: 22,
+    fireRate: 0.85,
+    damage: 14,
+    primary: "#60a5fa",
+    accent: "#bfdbfe"
   }
 };
 
@@ -110,25 +136,13 @@ const BUILD_PADS = [
 const CASTLE_ANCHOR = { x: 802, y: 222 };
 
 const PATH_SIEGE = [
-  { x: 0, y: 222 },
-  { x: 205, y: 222 },
-  { x: 205, y: 68 },
-  { x: 560, y: 68 },
-  { x: 560, y: 382 },
-  { x: 315, y: 382 },
-  { x: 315, y: 222 },
-  { x: 812, y: 222 }
+  { x: 0, y: 222 }, { x: 205, y: 222 }, { x: 205, y: 68 }, { x: 560, y: 68 },
+  { x: 560, y: 382 }, { x: 315, y: 382 }, { x: 315, y: 222 }, { x: 812, y: 222 }
 ];
 
 const PATH_ASSAULT = [
-  { x: 0, y: 222 },
-  { x: 185, y: 222 },
-  { x: 265, y: 74 },
-  { x: 525, y: 74 },
-  { x: 460, y: 376 },
-  { x: 650, y: 376 },
-  { x: 715, y: 222 },
-  { x: 812, y: 222 }
+  { x: 0, y: 222 }, { x: 185, y: 222 }, { x: 265, y: 74 }, { x: 525, y: 74 },
+  { x: 460, y: 376 }, { x: 650, y: 376 }, { x: 715, y: 222 }, { x: 812, y: 222 }
 ];
 
 const state = {
@@ -136,32 +150,38 @@ const state = {
   mode: "siege",
   lang: "dual",
   endless: false,
-  waveClearedCount: 0,
   failedAuthCount: 0,
   authCooldownUntil: 0,
 
   questions: [],
+  bonusQuestions: [],
   recentIds: [],
   recentGenKeys: [],
   repoLoadedCount: 0,
+  bonusLoadedCount: 0,
   repoSyncLabel: "Bank: Syncing...",
 
   activeTowers: {},
+  subjectLocks: {}, // { [subjectKey]: expiresAtMs }
+
   castleCannonInstalled: false,
   castleCannonLevel: 1,
   castleCannonCooldown: 0,
   castleCannonAngle: Math.PI,
   castleCannonRecoil: 0,
+  tandavCharges: 0,
 
-  hp: 100,
-  gold: 105,
-  mana: 45,
+  hp: CASTLE_MAX_HP,
+  gold: STARTING_GOLD,
+  mana: STARTING_SHAKTI,
   wave: 1,
   score: 0,
   waveTimeLeft: WAVE_CLOCK_SECONDS,
   waveActive: false,
+  pausedForModal: false,
   modalOpen: false,
   submittingScore: false,
+  lastFailedPayload: null,
 
   selectedSubject: "",
   hoveredPad: -1,
@@ -181,25 +201,172 @@ const state = {
 
   wrongStreak: 0,
   tierOffset: 0,
-  stats: {
-    moral: { right: 0, asked: 0 }
-  },
+  stats: { wellbeing: { right: 0, asked: 0 } },
 
   currentChallenge: null,
   questionTicker: null
 };
 
-let lastHudValues = {
-  gold: state.gold,
-  mana: state.mana,
-  score: state.score
-};
+let lastHudValues = { gold: state.gold, mana: state.mana, score: state.score };
+let nextDemonId = 1;
+
+/* ============================================================================
+   1. AUDIO (MOBILE UNLOCK + MUTE)
+   ============================================================================ */
+const AudioCue = (() => {
+  let ctx = null;
+  let muted = false;
+
+  function unlock() {
+    try {
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    } catch (_) {}
+  }
+
+  function tone(freq, type = "sine", dur = 0.11, vol = 0.06) {
+    if (muted) return;
+    try {
+      unlock();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(vol, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + dur);
+    } catch (_) {}
+  }
+
+  return {
+    unlock,
+    isMuted: () => muted,
+    toggleMute: () => {
+      muted = !muted;
+      return muted;
+    },
+    shoot: () => tone(520, "square", 0.05, 0.02),
+    hit: () => tone(235, "sine", 0.05, 0.02),
+    build: () => tone(440, "square", 0.09, 0.04),
+    strike: () => {
+      tone(740, "sawtooth", 0.09, 0.05);
+      setTimeout(() => tone(1046.5, "sine", 0.14, 0.06), 60);
+    },
+    storm: () => {
+      tone(140, "sawtooth", 0.28, 0.09);
+      setTimeout(() => tone(580, "square", 0.18, 0.07), 55);
+      setTimeout(() => tone(980, "sine", 0.24, 0.08), 120);
+    },
+    win: () => {
+      tone(587.33, "sine", 0.11, 0.075);
+      setTimeout(() => tone(880, "sine", 0.17, 0.075), 85);
+    },
+    lose: () => tone(180, "sawtooth", 0.22, 0.065)
+  };
+})();
+
+/* ============================================================================
+   2. HELPERS, LOCKS, SPEED SCALING & SAVE/RESTORE
+   ============================================================================ */
+function saveKey() {
+  const cls = Number(state.user?.classNum || 10);
+  const pen = String(state.user?.pen || "demo");
+  return `brain_defender_v1_${cls}_${pen}`;
+}
+
+function saveRunState() {
+  if (!state.user) return;
+  try {
+    const snap = {
+      savedAt: Date.now(),
+      user: state.user,
+      mode: state.mode,
+      lang: state.lang,
+      endless: state.endless,
+      hp: state.hp,
+      gold: state.gold,
+      mana: state.mana,
+      wave: state.wave,
+      score: state.score,
+      waveTimeLeft: state.waveTimeLeft,
+      waveActive: state.waveActive,
+      selectedSubject: state.selectedSubject,
+      castleCannonInstalled: state.castleCannonInstalled,
+      castleCannonLevel: state.castleCannonLevel,
+      tandavCharges: state.tandavCharges,
+      subjectLocks: state.subjectLocks,
+      stats: state.stats,
+      towers: state.towers.map(t => ({
+        padIndex: t.padIndex,
+        x: t.x,
+        y: t.y,
+        subject: t.subject,
+        level: t.level,
+        damage: t.damage,
+        range: t.range,
+        fireRate: t.fireRate,
+        totalSpent: t.totalSpent || BASE_CANNON_COST,
+        targetMode: t.targetMode || "first",
+        primary: t.primary,
+        accent: t.accent
+      }))
+    };
+    localStorage.setItem(saveKey(), JSON.stringify(snap));
+  } catch (_) {}
+}
+
+function clearSavedRunState() {
+  if (!state.user) return;
+  try { localStorage.removeItem(saveKey()); } catch (_) {}
+}
+
+function loadSavedRunState(user) {
+  try {
+    const raw = localStorage.getItem(`brain_defender_v1_${Number(user.classNum || 10)}_${user.pen}`);
+    if (!raw) return null;
+    const snap = JSON.parse(raw);
+    if (!snap || typeof snap !== "object") return null;
+    return snap;
+  } catch (_) {
+    return null;
+  }
+}
+
+function getLockRemainingSec(subjectKey) {
+  const exp = state.subjectLocks[subjectKey] || 0;
+  const rem = Math.max(0, (exp - Date.now()) / 1000);
+  if (rem <= 0 && exp) delete state.subjectLocks[subjectKey];
+  return rem;
+}
+
+function lockSubjectFor60s(subjectKey) {
+  if (!subjectKey || subjectKey === "wellbeing" || subjectKey === CASTLE_CANNON_KEY) return;
+  state.subjectLocks[subjectKey] = Date.now() + SUBJECT_LOCK_SECONDS * 1000;
+  renderTowerPicker();
+  saveRunState();
+}
+
+function getWaveSpeedMultiplier() {
+  const exp = Math.max(0, (state.wave || 1) - 1);
+  return Math.min(3.0, Math.pow(1.1, exp));
+}
+
+function getMaxTowerLevel() {
+  return state.endless ? 9 : 3;
+}
+
+function getTowerRangeForLevel(spec, level) {
+  const maxLvl = getMaxTowerLevel();
+  const lvl = Math.max(1, Math.min(maxLvl, Number(level) || 1));
+  return Math.min(280, Math.round((spec.range || 112) + (lvl - 1) * (spec.rangeStep || 22)));
+}
 
 function ensureStatBucket(subKey) {
   if (!subKey) return;
-  if (!state.stats[subKey]) {
-    state.stats[subKey] = { right: 0, asked: 0 };
-  }
+  if (!state.stats[subKey]) state.stats[subKey] = { right: 0, asked: 0 };
 }
 
 function getAvailableSubjectKeys() {
@@ -223,10 +390,29 @@ function getDeployedCountForSubject(subjectKey) {
   return state.towers.filter(t => t.subject === subjectKey).length;
 }
 
-// 1-to-1 subject matching: each cannon destroys only its matching demon subject
 function canHitDemon(subjectKey, d) {
   if (subjectKey === CASTLE_CANNON_KEY) return true;
   return canonicalSubject(d.subject) === canonicalSubject(subjectKey);
+}
+
+function chooseTarget(originX, originY, candidates, mode = "first", path = PATH_SIEGE) {
+  if (!candidates.length) return null;
+  if (mode === "strongest") {
+    return candidates.reduce((b, c) => (c.hp > b.hp ? c : b), candidates[0]);
+  }
+  if (mode === "weakest") {
+    return candidates.reduce((b, c) => (c.hp < b.hp ? c : b), candidates[0]);
+  }
+  if (mode === "closest") {
+    return candidates.reduce((b, c) =>
+      Math.hypot(c.x - originX, c.y - originY) < Math.hypot(b.x - originX, b.y - originY) ? c : b
+    , candidates[0]);
+  }
+  return candidates.reduce((b, c) => {
+    const dB = b.wpIndex * 10000 - Math.hypot(b.x - (path[b.wpIndex]?.x || 0), b.y - (path[b.wpIndex]?.y || 0));
+    const dC = c.wpIndex * 10000 - Math.hypot(c.x - (path[c.wpIndex]?.x || 0), c.y - (path[c.wpIndex]?.y || 0));
+    return dC > dB ? c : b;
+  }, candidates[0]);
 }
 
 function damageDemon(d, dmg) {
@@ -245,21 +431,21 @@ function damageDemon(d, dmg) {
 
 function applyEnemyKind(e, kind) {
   if (kind === "scout") {
-    e.hp = e.maxHp = Math.max(12, Math.round(e.hp * 0.55));
-    e.speed = Math.min(155, e.speed * 1.65);
-    e.castleDamage = Math.max(6, Math.round(e.castleDamage * 0.7));
-    e.goldReward = Math.max(5, e.goldReward - 2);
+    e.hp = e.maxHp = Math.max(14, Math.round(e.hp * 0.6));
+    e.speed = Math.min(140, e.speed * 1.55);
+    e.castleDamage = Math.max(12, Math.round(e.castleDamage * 0.75));
+    e.goldReward = Math.max(8, e.goldReward - 2);
   } else if (kind === "brute") {
-    e.hp = e.maxHp = Math.round(e.hp * 1.15);
+    e.hp = e.maxHp = Math.round(e.hp * 1.2);
     e.shield = e.maxShield = Math.round(e.hp * 0.6);
-    e.speed = e.speed * 0.72;
-    e.goldReward += 5;
+    e.speed = e.speed * 0.74;
+    e.goldReward += 6;
     e.scoreReward += 15;
-    e.castleDamage += 6;
+    e.castleDamage += 14;
   } else if (kind === "flyer") {
-    e.hp = e.maxHp = Math.round(e.hp * 0.7);
+    e.hp = e.maxHp = Math.round(e.hp * 0.75);
     e.speed = e.speed * 1.1;
-    e.goldReward += 4;
+    e.goldReward += 5;
     e.scoreReward += 10;
   }
   e.kind = kind;
@@ -287,88 +473,23 @@ function padHitRadius() {
   return Math.min(60, Math.max(28, 22 * scale));
 }
 
-// Uniform cap across all subjects: Lv. 1–3 main game, Lv. 4–9 Endless Mode
-function getMaxTowerLevel() {
-  return state.endless ? 9 : 3;
-}
-
-function getTowerRangeForLevel(spec, level) {
-  const maxLvl = getMaxTowerLevel();
-  const lvl = Math.max(1, Math.min(maxLvl, Number(level) || 1));
-  const step = spec.rangeStep || 24;
-  return Math.min(280, Math.round(spec.range + (lvl - 1) * step));
-}
-
-/* ============================================================================
-1. LIGHTWEIGHT RETRO SOUND SYNTHESIS
-   ============================================================================ */
-const AudioCue = (() => {
-  let ctx = null;
-  function tone(freq, type = "sine", dur = 0.11, vol = 0.06) {
-    try {
-      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(vol, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + dur);
-    } catch (_) {}
-  }
-  return {
-    shoot: () => tone(520, "square", 0.05, 0.02),
-    hit: () => tone(235, "sine", 0.05, 0.02),
-    build: () => tone(440, "square", 0.09, 0.04),
-    strike: () => {
-      tone(740, "sawtooth", 0.09, 0.05);
-      setTimeout(() => tone(1046.5, "sine", 0.14, 0.06), 60);
-    },
-    storm: () => {
-      tone(140, "sawtooth", 0.28, 0.09);
-      setTimeout(() => tone(580, "square", 0.18, 0.07), 55);
-      setTimeout(() => tone(980, "sine", 0.24, 0.08), 120);
-    },
-    win: () => {
-      tone(587.33, "sine", 0.11, 0.075);
-      setTimeout(() => tone(880, "sine", 0.17, 0.075), 85);
-    },
-    lose: () => tone(180, "sawtooth", 0.22, 0.065)
-  };
-})();
-
-/* ============================================================================
-2. DIFFICULTY TIER SCALING & FLAT 90s QUESTION TIMER
-   ============================================================================ */
 function computeTier() {
-  let base = 1;
-  if (state.wave === 2) base = 2;
-  else if (state.wave === 3 || state.wave === 4) base = 3;
-  else if (state.wave >= 5) base = 4;
-
   if (state.wave === 1 && !state.endless) return 1;
+  const base = state.wave === 2 ? 2 : (state.wave <= 4 ? 3 : 4);
   return Math.max(1, Math.min(4, base + state.tierOffset));
 }
 
 function tierLabel(t) {
-  const map = {
+  return ({
     1: "Tier 1: Super Easy",
     2: "Tier 2: Foundation",
     3: "Tier 3: Challenge",
     4: "Tier 4: Master / Boss"
-  };
-  return map[t] || "Tier 1: Super Easy";
-}
-
-function questionDuration() {
-  return QUESTION_TIMER_SECONDS;
+  })[t] || "Tier 1: Super Easy";
 }
 
 /* ============================================================================
-3. QUESTION BANK LOADING & STRICT SELECTION
+   3. QUESTION BANK & SELECTION
    ============================================================================ */
 function updateRepoBadge() {
   const badge = document.getElementById("hudRepoBadge");
@@ -378,10 +499,11 @@ function updateRepoBadge() {
 }
 
 async function loadQuestionBank(forceRefresh = false) {
-  const isDemo = Boolean(state.user?.isDemo);
-  const bank = await loadCombinedQuestionBank(forceRefresh, isDemo);
+  const bank = await loadCombinedQuestionBank(forceRefresh);
   state.questions = bank.questions;
+  state.bonusQuestions = bank.bonusQuestions || [];
   state.repoLoadedCount = bank.repoLoadedCount;
+  state.bonusLoadedCount = bank.bonusLoadedCount || 0;
   state.repoSyncLabel = bank.repoSyncLabel;
   updateRepoBadge();
 }
@@ -394,27 +516,34 @@ function pickFromCandidates(pool, cls, tier) {
     working.filter(q => Number(q.class) === cls && Number(q.difficulty || 1) === tier),
     working.filter(q => Number(q.class) === cls && Math.abs(Number(q.difficulty || 1) - tier) === 1),
     working.filter(q => Number(q.class) === cls),
-    working.filter(q => Math.abs(Number(q.class) - cls) === 1 && Number(q.difficulty || 1) === tier),
-    working.filter(q => Math.abs(Number(q.class) - cls) === 1),
     working
-  ].find(bucket => bucket.length > 0);
+  ].find(b => b.length > 0);
 
-  if (!candidates || !candidates.length) return null;
+  if (!candidates?.length) return null;
   const picked = candidates[Math.floor(Math.random() * candidates.length)];
   state.recentIds.push(picked.id);
   if (state.recentIds.length > 40) state.recentIds.shift();
   return prepareShuffledQuestion(picked);
 }
 
-// Strict per-class Moral Education selection: no cross-subject fallback
-function selectMoralQuestionForClass(cls) {
-  const moralPool = state.questions.filter(
-    q => Number(q.class) === Number(cls) && canonicalSubject(q.subject) === "moral"
-  );
-  if (!moralPool.length) return null;
+function selectWellbeingQuestionForClass(cls) {
+  const pool = state.questions.filter(q => {
+    const sub = canonicalSubject(q.subject);
+    return Number(q.class) === Number(cls) && (sub === "wellbeing" || sub === "moral");
+  });
+  if (!pool.length) return null;
+  const notRecent = pool.filter(q => !state.recentIds.includes(q.id));
+  const working = notRecent.length > 0 ? notRecent : pool;
+  const picked = working[Math.floor(Math.random() * working.length)];
+  state.recentIds.push(picked.id);
+  if (state.recentIds.length > 40) state.recentIds.shift();
+  return prepareShuffledQuestion(picked);
+}
 
-  const notRecent = moralPool.filter(q => !state.recentIds.includes(q.id));
-  const working = notRecent.length > 0 ? notRecent : moralPool;
+function selectBonusQuestion() {
+  if (!state.bonusQuestions.length) return null;
+  const notRecent = state.bonusQuestions.filter(q => !state.recentIds.includes(q.id));
+  const working = notRecent.length > 0 ? notRecent : state.bonusQuestions;
   const picked = working[Math.floor(Math.random() * working.length)];
   state.recentIds.push(picked.id);
   if (state.recentIds.length > 40) state.recentIds.shift();
@@ -424,49 +553,33 @@ function selectMoralQuestionForClass(cls) {
 function selectQuestion(subject) {
   const cls = Number(state.user?.classNum || 10);
   const tier = computeTier();
-  const normalizedSub = subject === CASTLE_CANNON_KEY
-    ? getRandomAvailableSubject()
-    : (canonicalSubject(subject) || subject);
+  const norm = subject === CASTLE_CANNON_KEY ? getRandomAvailableSubject() : (canonicalSubject(subject) || subject);
 
-  if (normalizedSub === "moral") {
-    return selectMoralQuestionForClass(cls);
-  }
-
-  if (normalizedSub === "maths" && Math.random() < 0.45) {
+  if (norm === "wellbeing") return selectWellbeingQuestionForClass(cls);
+  if (norm === "maths" && Math.random() < 0.45) {
     return prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
   }
 
-  let subPool = state.questions.filter(
-    q => Number(q.class) === cls && (canonicalSubject(q.subject) || q.subject) === normalizedSub
-  );
-  if (subPool.length === 0) {
-    subPool = state.questions.filter(q => (canonicalSubject(q.subject) || q.subject) === normalizedSub);
+  let subPool = state.questions.filter(q => Number(q.class) === cls && canonicalSubject(q.subject) === norm);
+  if (!subPool.length) subPool = state.questions.filter(q => canonicalSubject(q.subject) === norm);
+  if (!subPool.length) {
+    subPool = state.questions.filter(q => {
+      const s = canonicalSubject(q.subject);
+      return Number(q.class) === cls && s !== "wellbeing" && s !== "moral";
+    });
   }
-  if (subPool.length === 0) {
-    subPool = state.questions.filter(q => Number(q.class) === cls && canonicalSubject(q.subject) !== "moral");
-  }
-  if (subPool.length === 0) {
-    return prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
-  }
-
+  if (!subPool.length) return prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
   return pickFromCandidates(subPool, cls, tier) || prepareShuffledQuestion(generateProceduralMath(cls, tier, state.recentGenKeys));
 }
 
 function prepareShuffledQuestion(raw) {
   const len = raw.options.en.length;
-  const order = Array.from({ length: len }, (_, idx) => idx);
-
-  if (!raw.lockOrder) {
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [order[i], order[j]] = [order[j], order[i]];
-    }
+  const order = Array.from({ length: len }, (_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
   }
-
-  const hiOpts = Array.isArray(raw.options.hi) && raw.options.hi.length === len
-    ? raw.options.hi
-    : raw.options.en;
-
+  const hiOpts = Array.isArray(raw.options.hi) && raw.options.hi.length === len ? raw.options.hi : raw.options.en;
   return {
     ...raw,
     shuffledEn: order.map(i => raw.options.en[i]),
@@ -477,57 +590,44 @@ function prepareShuffledQuestion(raw) {
 }
 
 /* ============================================================================
-4. DYNAMIC CLASS TOWER DECK + CASTLE CANNON TILE
+   4. TOWER DECK & PICKER
    ============================================================================ */
 function buildClassTowerDeck(classNum) {
   const cls = Number(classNum) || 10;
   const deck = {};
-  const extraPalette = [
-    { primary: "#2dd4bf", accent: "#99f6e4", roleTag: "Subject Target", shortDesc: "Destroys matching subject demons • Lv. 4–9 Endless" },
-    { primary: "#f472b6", accent: "#fbcfe8", roleTag: "Subject Target", shortDesc: "Destroys matching subject demons • Lv. 4–9 Endless" },
-    { primary: "#60a5fa", accent: "#bfdbfe", roleTag: "Subject Target", shortDesc: "Destroys matching subject demons • Lv. 4–9 Endless" }
+  const palette = [
+    { primary: "#2dd4bf", accent: "#99f6e4", roleTag: "Subject Target", shortDesc: "Lv. 3 main / Lv. 9 Endless" },
+    { primary: "#f472b6", accent: "#fbcfe8", roleTag: "Subject Target", shortDesc: "Lv. 3 main / Lv. 9 Endless" },
+    { primary: "#60a5fa", accent: "#bfdbfe", roleTag: "Subject Target", shortDesc: "Lv. 3 main / Lv. 9 Endless" }
   ];
-  let extraIdx = 0;
+  let idx = 0;
 
   state.questions
     .filter(q => q.sourceType === "repo" && Number(q.class) === cls)
     .forEach(q => {
-      const subjKey = canonicalSubject(q.subject) || q.subject;
-      if (!subjKey || subjKey === "moral" || deck[subjKey]) return;
-
-      ensureStatBucket(subjKey);
-      const label = String(q.subjectLabel || subjKey).trim();
-      const base = BASE_TOWER_SPECS[subjKey];
-
-      if (base) {
-        deck[subjKey] = {
-          ...base,
-          label,
-          roleTag: `${label} Target`,
-          shortDesc: `Destroys ${label} demons • Lv. 4–9 in Endless`,
-          hasRepoBoost: true,
-          cost: Math.max(28, base.cost - 4),
-          damage: base.damage + 2,
-          upgradeDmgBonus: 14
-        };
-      } else {
-        const pal = extraPalette[extraIdx++ % extraPalette.length];
-        deck[subjKey] = {
-          key: subjKey,
-          label,
-          roleTag: `${label} Target`,
-          shortDesc: pal.shortDesc,
-          cost: 42,
-          range: 114,
-          rangeStep: 24,
-          fireRate: 0.74,
+      const subKey = canonicalSubject(q.subject) || q.subject;
+      if (!subKey || subKey === "wellbeing" || subKey === "moral" || deck[subKey]) return;
+      ensureStatBucket(subKey);
+      const label = String(q.subjectLabel || subKey).trim();
+      const base = BASE_TOWER_SPECS[subKey];
+      const pal = palette[idx++ % palette.length];
+      deck[subKey] = {
+        ...(base || {
+          key: subKey,
+          range: 116,
+          rangeStep: 22,
+          fireRate: 0.78,
           damage: 14,
-          upgradeDmgBonus: 14,
           primary: pal.primary,
-          accent: pal.accent,
-          hasRepoBoost: true
-        };
-      }
+          accent: pal.accent
+        }),
+        key: subKey,
+        label,
+        roleTag: `${label} Target`,
+        shortDesc: base?.shortDesc || pal.shortDesc,
+        cost: BASE_CANNON_COST,
+        hasRepoBoost: true
+      };
     });
 
   state.activeTowers = deck;
@@ -541,24 +641,30 @@ function buildClassTowerDeck(classNum) {
 
 function renderTowerPicker() {
   const container = document.getElementById("towerPicker");
+  if (!container) return;
   const entries = Object.values(state.activeTowers);
   const openPads = Math.max(0, BUILD_PADS.length - state.towers.length);
   const maxLvl = getMaxTowerLevel();
 
-  const subjectCardsHtml = entries.map((t, idx) => {
+  const cardsHtml = entries.map((t, i) => {
     const deployed = getDeployedCountForSubject(t.key);
+    const lockSec = Math.ceil(getLockRemainingSec(t.key));
     const sel = t.key === state.selectedSubject ? "selected" : "";
+    const lockedCls = lockSec > 0 ? "locked" : "";
     const boostCls = t.hasRepoBoost ? "boosted" : "";
+    const countLabel = lockSec > 0
+      ? `🔒 ${lockSec}s lock`
+      : `${deployed} deployed • ${openPads} free`;
 
     return `
-      <button type="button" class="tower-card ${sel} ${boostCls}" data-subject="${t.key}">
+      <button type="button" class="tower-card ${sel} ${boostCls} ${lockedCls}" data-subject="${t.key}">
         <div class="tower-card-top">
-          <span class="tower-card-name">${idx + 1}. ${t.label}</span>
+          <span class="tower-card-name">${i + 1}. ${t.label}</span>
           <span class="tower-card-cost">${t.cost}g</span>
         </div>
         <span class="tower-card-desc"><strong>${t.roleTag}:</strong> ${t.shortDesc}</span>
         <div class="tower-card-meta">
-          <span class="tower-card-count">${deployed} deployed • ${openPads} pads free</span>
+          <span class="tower-card-count">${countLabel}</span>
           <span class="tower-card-tag">Max Lv.${maxLvl}</span>
         </div>
       </button>
@@ -566,44 +672,32 @@ function renderTowerPicker() {
   }).join("");
 
   const castleSel = state.selectedSubject === CASTLE_CANNON_KEY ? "selected" : "";
-  const castleCost = state.castleCannonInstalled ? 90 : 85;
-  const castleStatus = state.castleCannonInstalled
-    ? `Mounted Lv.${state.castleCannonLevel}/${maxLvl}`
-    : "Castle Slot Ready";
-
-  const castleCardHtml = `
+  const castleHtml = `
     <button type="button" class="tower-card castle-card ${castleSel}" data-subject="${CASTLE_CANNON_KEY}">
       <div class="tower-card-top">
         <span class="tower-card-name">🏰 Castle Cannon</span>
-        <span class="tower-card-cost">${castleCost}g</span>
+        <span class="tower-card-cost">85g</span>
       </div>
-      <span class="tower-card-desc"><strong>Any Demon + Random Quiz:</strong> Hits any enemy • 1000g wipes screen</span>
+      <span class="tower-card-desc"><strong>Any Demon:</strong> ${state.tandavCharges} Shiv-Tandav bursts ready</span>
       <div class="tower-card-meta">
-        <span class="tower-card-count">${castleStatus}</span>
+        <span class="tower-card-count">${state.castleCannonInstalled ? `Lv.${state.castleCannonLevel}/${maxLvl}` : "Ready to mount"}</span>
         <span class="tower-card-tag" style="background:rgba(251,191,36,0.2); color:#fde047;">Omni</span>
       </div>
     </button>
   `;
 
-  if (!entries.length) {
-    container.innerHTML =
-      `<div class="hint-text" style="padding:8px 4px;">No subject JSON folders found for Class ${state.user?.classNum || 10} in Multi-Class-Quiz.</div>` +
-      castleCardHtml;
-  } else {
-    container.innerHTML = subjectCardsHtml + castleCardHtml;
-  }
-
+  container.innerHTML = cardsHtml + castleHtml;
   container.querySelectorAll(".tower-card").forEach(card => {
     card.addEventListener("click", () => {
-      container.querySelectorAll(".tower-card").forEach(c => c.classList.remove("selected"));
-      card.classList.add("selected");
+      AudioCue.unlock();
       state.selectedSubject = card.dataset.subject;
+      renderTowerPicker();
     });
   });
 }
 
 /* ============================================================================
-5. AUTHENTICATION & MATCH FLOW
+   5. AUTH, REPAIRS, SHAKTI, SHIV-TANDAV, BONUS QUIZ & RESALE
    ============================================================================ */
 function showEntryMessage(msg, isError = false) {
   const el = document.getElementById("entryNotice");
@@ -612,17 +706,15 @@ function showEntryMessage(msg, isError = false) {
 }
 
 async function handleVerifyLogin() {
+  AudioCue.unlock();
   const now = Date.now();
   if (now < state.authCooldownUntil) {
-    const secs = Math.ceil((state.authCooldownUntil - now) / 1000);
-    showEntryMessage(`Too many tries. Please wait ${secs}s.`, true);
+    showEntryMessage(`Too many tries. Wait ${Math.ceil((state.authCooldownUntil - now) / 1000)}s.`, true);
     return;
   }
-
   const input = document.getElementById("studentIdInput");
   const digits = input.value.replace(/\D/g, "");
   input.value = digits;
-
   if (digits.length < 10 || digits.length > 12) {
     state.failedAuthCount++;
     if (state.failedAuthCount >= 3) {
@@ -636,7 +728,6 @@ async function handleVerifyLogin() {
   const btn = document.getElementById("verifyEnterBtn");
   btn.disabled = true;
   showEntryMessage("Checking Student ID...", false);
-
   try {
     const data = await verifyStudentIdRemote(digits);
     if (data.ok && data.student) {
@@ -660,21 +751,16 @@ async function handleVerifyLogin() {
       showEntryMessage(data.message || "Student ID not found.", true);
     }
   } catch (_) {
-    showEntryMessage("Unable to reach server right now. Please try again.", true);
+    showEntryMessage("Unable to reach server right now.", true);
   } finally {
     btn.disabled = false;
   }
 }
 
 async function handleDemoLogin() {
+  AudioCue.unlock();
   const cls = Number(document.getElementById("classSelect").value) || 10;
-  state.user = {
-    pen: "DEMO",
-    name: "Demo Explorer",
-    school: "",
-    classNum: cls,
-    isDemo: true
-  };
+  state.user = { pen: "DEMO", name: "Demo Explorer", school: "", classNum: cls, isDemo: true };
   await loadQuestionBank(false);
   enterArena();
 }
@@ -698,42 +784,79 @@ function enterArena() {
     statusBadge.className = "badge ok";
   }
 
-  const isTest90 = state.mode === "test90";
-  document.getElementById("hudTimerChip").style.display = isTest90 ? "flex" : "none";
-  document.getElementById("arenaHintText").innerHTML = isTest90
-    ? `<strong>90s Test Mode:</strong> <strong>8 pads</strong> • <strong>Lv. 1–3</strong> main / <strong>Lv. 4–9</strong> Endless • <strong>Castle Cannon</strong> hits any enemy + <strong>1000g</strong> wipes screen • <strong>100g → +100 HP</strong>`
-    : `<strong>8 pads</strong> • <strong>Lv. 1–3</strong> main / <strong>Lv. 4–9</strong> Endless • <strong>Castle Cannon</strong> hits any enemy + <strong>1000g</strong> wipes screen • <strong>100g → +100 HP</strong>`;
-
+  document.getElementById("hudTimerChip").style.display = state.mode === "test90" ? "flex" : "none";
   buildClassTowerDeck(state.user.classNum);
-  resetMatch(false);
+
+  const saved = loadSavedRunState(state.user);
+  if (saved && saved.user?.classNum === state.user.classNum) {
+    restoreFromSave(saved);
+  } else {
+    resetMatch(false);
+  }
+
   refreshLeaderboardUI(state.user);
   requestAnimationFrame(renderLoop);
 }
 
+function restoreFromSave(snap) {
+  state.mode = snap.mode || state.mode;
+  state.lang = snap.lang || state.lang;
+  state.endless = Boolean(snap.endless);
+  state.hp = Math.min(CASTLE_MAX_HP, Number(snap.hp ?? CASTLE_MAX_HP));
+  state.gold = Number(snap.gold ?? STARTING_GOLD);
+  state.mana = Math.min(SHAKTI_CAP, Number(snap.mana ?? STARTING_SHAKTI));
+  state.wave = Number(snap.wave ?? 1);
+  state.score = Number(snap.score ?? 0);
+  state.waveTimeLeft = Number(snap.waveTimeLeft ?? WAVE_CLOCK_SECONDS);
+  state.waveActive = false; // Always restore to paused pre-wave/pre-quiz state
+  state.selectedSubject = snap.selectedSubject || state.selectedSubject;
+  state.castleCannonInstalled = Boolean(snap.castleCannonInstalled);
+  state.castleCannonLevel = Number(snap.castleCannonLevel || 1);
+  state.tandavCharges = Number(snap.tandavCharges || 0);
+  state.subjectLocks = snap.subjectLocks || {};
+  state.stats = snap.stats || { wellbeing: { right: 0, asked: 0 } };
+  state.demons = [];
+  state.spawnQueue = [];
+  state.towers = (snap.towers || []).map(t => ({
+    ...t,
+    cooldown: 0,
+    angle: 0,
+    recoil: 0
+  }));
+
+  lastHudValues = { gold: state.gold, mana: state.mana, score: state.score };
+  const waveBtn = document.getElementById("startWaveBtn");
+  waveBtn.disabled = false;
+  waveBtn.textContent = `Start Wave ${state.wave}${state.wave % 3 === 0 ? " (Boss)" : ""}`;
+  renderTowerPicker();
+  refreshHud(false);
+  refreshMastery();
+  spawnPopup(440, 175, "SAVED RUN RESTORED (PAUSED)", "#38bdf8");
+}
+
 function resetMatch(startEndless) {
-  const preservedGold = startEndless ? state.gold : 105;
-  const preservedMana = startEndless ? state.mana : 45;
+  clearSavedRunState();
+  const preservedGold = startEndless ? state.gold : STARTING_GOLD;
+  const preservedMana = startEndless ? state.mana : STARTING_SHAKTI;
   const preservedScore = startEndless ? state.score : 0;
 
   if (!startEndless) {
-    state.hp = 100;
-    state.waveClearedCount = 0;
-    state.wrongStreak = 0;
-    state.tierOffset = 0;
+    state.hp = CASTLE_MAX_HP;
     state.castleCannonInstalled = false;
     state.castleCannonLevel = 1;
     state.castleCannonCooldown = 0;
     state.castleCannonRecoil = 0;
-    state.stats = {
-      moral: { right: 0, asked: 0 }
-    };
+    state.tandavCharges = 0;
+    state.subjectLocks = {};
+    state.wrongStreak = 0;
+    state.tierOffset = 0;
+    state.stats = { wellbeing: { right: 0, asked: 0 } };
     Object.keys(state.activeTowers).forEach(k => ensureStatBucket(k));
+    state.towers = [];
   } else {
     const maxLvl = getMaxTowerLevel();
     if (state.castleCannonLevel > maxLvl) state.castleCannonLevel = maxLvl;
-    state.towers.forEach(t => {
-      if (t.level > maxLvl) t.level = maxLvl;
-    });
+    state.towers.forEach(t => { if (t.level > maxLvl) t.level = maxLvl; });
   }
 
   state.gold = preservedGold;
@@ -743,10 +866,11 @@ function resetMatch(startEndless) {
   state.endless = Boolean(startEndless);
   state.waveTimeLeft = WAVE_CLOCK_SECONDS;
   state.waveActive = false;
+  state.pausedForModal = false;
   state.modalOpen = false;
   state.submittingScore = false;
+  state.lastFailedPayload = null;
 
-  state.towers = [];
   state.demons = [];
   state.projectiles = [];
   state.zapArcs = [];
@@ -757,12 +881,7 @@ function resetMatch(startEndless) {
   state.screenShake = 0;
   state.stormFlash = 0;
 
-  lastHudValues = {
-    gold: state.gold,
-    mana: state.mana,
-    score: state.score
-  };
-
+  lastHudValues = { gold: state.gold, mana: state.mana, score: state.score };
   const waveBtn = document.getElementById("startWaveBtn");
   waveBtn.disabled = false;
   waveBtn.textContent = `Start Wave ${state.wave}${state.wave % 3 === 0 ? " (Boss)" : ""}`;
@@ -770,175 +889,147 @@ function resetMatch(startEndless) {
   renderTowerPicker();
   refreshHud(false);
   refreshMastery();
+  saveRunState();
 
-  if (startEndless) {
-    spawnPopup(440, 180, "ENDLESS MODE • ALL CANNONS UNLOCK LV. 4–9!", "#e879f9");
-  }
-
-  if (state.mode === "test90") {
-    beginWave();
-  }
+  if (state.mode === "test90") beginWave();
 }
 
-function handleRepairCastleHp() {
+function handleRepairTier(amount) {
   if (state.modalOpen || state.submittingScore) return;
-  if (state.gold < REPAIR_GOLD_COST) {
-    spawnPopup(795, 175, `Need ${REPAIR_GOLD_COST}g!`, "#fb7185");
+  AudioCue.unlock();
+  if (state.gold < amount) {
+    spawnPopup(795, 175, `Need ${amount}g!`, "#fb7185");
     return;
   }
-
-  state.gold -= REPAIR_GOLD_COST;
-  state.hp += REPAIR_HP_GAIN;
+  if (state.hp >= CASTLE_MAX_HP) {
+    spawnPopup(795, 175, "HP FULL (1000)!", "#86efac");
+    return;
+  }
+  const gained = Math.min(amount, CASTLE_MAX_HP - state.hp);
+  state.gold -= amount;
+  state.hp += gained;
   AudioCue.build();
   spawnBurst(802, 222, "#4ade80", 16);
-  spawnPopup(795, 175, `+${REPAIR_HP_GAIN} HP (-${REPAIR_GOLD_COST}g)`, "#4ade80");
+  spawnPopup(795, 175, `+${gained} HP`, "#4ade80");
   refreshHud(true);
+  saveRunState();
 }
 
-function handleBuyMana() {
+function handleRefillShakti() {
   if (state.modalOpen || state.submittingScore) return;
-  if (state.mana >= MANA_CAP) {
-    spawnPopup(780, 140, "MANA FULL!", "#c4b5fd");
+  AudioCue.unlock();
+  if (state.mana >= SHAKTI_CAP) {
+    spawnPopup(780, 140, "SHAKTI FULL!", "#c4b5fd");
     return;
   }
-  if (state.gold < MANA_GOLD_COST) {
-    spawnPopup(780, 140, `Need ${MANA_GOLD_COST}g!`, "#fb7185");
+  if (state.gold < SHAKTI_REFILL_COST) {
+    spawnPopup(780, 140, `Need ${SHAKTI_REFILL_COST}g!`, "#fb7185");
     return;
   }
-  const gain = Math.min(MANA_GAIN, MANA_CAP - state.mana);
-  state.gold -= MANA_GOLD_COST;
-  state.mana += gain;
+  state.gold -= SHAKTI_REFILL_COST;
+  state.mana = SHAKTI_CAP;
   AudioCue.build();
   spawnBurst(830, 150, "#a5b4fc", 18);
-  spawnPopup(780, 140, `+${gain} mana`, "#c4b5fd", 16);
+  spawnPopup(780, 140, "SHAKTI 100!", "#c4b5fd", 16);
   refreshHud(true);
+  saveRunState();
 }
 
-function handleCastleCannonAction() {
+function handleTandavReloadOrFire() {
   if (state.modalOpen || state.submittingScore) return;
-  const maxLvl = getMaxTowerLevel();
+  AudioCue.unlock();
 
-  if (!state.castleCannonInstalled) {
-    const cost = 85;
-    if (state.gold < cost) {
-      spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, `Need ${cost}g!`, "#fb7185");
+  if (state.tandavCharges > 0) {
+    if (!state.demons.length) {
+      spawnPopup(440, 185, "No enemies on screen!", "#fde047");
       return;
     }
-    const randomSub = getRandomAvailableSubject();
-    openQuestionPrompt({
-      subject: randomSub,
-      headerText: `MOUNT CASTLE CANNON (${cost}g • RANDOM SUBJECT)`,
-      onSuccess: (swift) => {
-        if (state.castleCannonInstalled || state.gold < cost) return;
-        state.gold -= cost;
-        state.castleCannonInstalled = true;
-        state.castleCannonLevel = 1;
-        AudioCue.build();
-        spawnBurst(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 25, "#fde047", 20);
-        spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 52, swift ? "CASTLE CANNON READY!" : "CASTLE CANNON BUILT!", "#fde047");
-        renderTowerPicker();
-        refreshHud(true);
-      },
-      onFail: () => {
-        spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, "Gold Kept — Try Again", "#cbd5e1");
-      }
+    state.tandavCharges--;
+    state.castleCannonInstalled = true;
+    state.castleCannonRecoil = 1.2;
+    state.screenShake = 1.05;
+    state.stormFlash = 0.65;
+    AudioCue.storm();
+
+    let hits = 0;
+    state.demons.forEach(d => {
+      const dmg = Math.max(1, Math.round(d.maxHp * TANDAV_BURST_PCT));
+      d.hp -= dmg;
+      d.hitFlash = 0.25;
+      pushStormBolt(d.x, d.y, "#fde047");
+      spawnBurst(d.x, d.y, "#fde047", 18);
+      spawnPopup(d.x, d.y - 22, `⚡ -${dmg} HP`, "#fde047");
+      hits++;
     });
+    spawnPopup(440, 150, `SHIV-TANDAV! (${hits} hit, ${state.tandavCharges} left)`, "#fde047");
+    renderTowerPicker();
+    refreshHud(true);
+    saveRunState();
     return;
   }
 
-  if (state.castleCannonLevel >= maxLvl) {
-    spawnPopup(
-      CASTLE_ANCHOR.x,
-      CASTLE_ANCHOR.y - 45,
-      state.endless ? `MAX LV.${maxLvl}` : "MAX LV.3 (LV.9 IN ENDLESS)",
-      "#fde047"
-    );
+  if (state.gold < TANDAV_RELOAD_COST) {
+    spawnPopup(440, 185, `Need ${TANDAV_RELOAD_COST}g to reload!`, "#fb7185");
     return;
   }
+  state.gold -= TANDAV_RELOAD_COST;
+  state.tandavCharges = TANDAV_SEGMENTS;
+  state.castleCannonInstalled = true;
+  AudioCue.build();
+  spawnPopup(440, 165, "SHIV-TANDAV RELOADED (4 BURSTS)!", "#fde047");
+  renderTowerPicker();
+  refreshHud(true);
+  saveRunState();
+}
 
-  const upgCost = 90;
-  if (state.gold < upgCost) {
-    spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, `Need ${upgCost}g!`, "#fb7185");
+function handleBonusQuiz() {
+  if (state.modalOpen || state.submittingScore) return;
+  AudioCue.unlock();
+  const q = selectBonusQuestion();
+  if (!q) {
+    spawnPopup(440, 180, "No DOT / ELC bonus questions loaded", "#fb7185");
     return;
   }
-
-  const nextLvl = state.castleCannonLevel + 1;
-  const randomSub = getRandomAvailableSubject();
   openQuestionPrompt({
-    subject: randomSub,
-    headerText: `UPGRADE CASTLE CANNON → LV.${nextLvl} (${upgCost}g)`,
+    question: q,
+    subject: q.subject || "bonus",
+    headerText: `🎯 BONUS (${(q.track || "DOT/ELC").toUpperCase()}) • +${BONUS_QUIZ_GOLD}g`,
+    countsTowardLock: false,
     onSuccess: () => {
-      if (state.gold < upgCost || state.castleCannonLevel >= maxLvl) return;
-      state.gold -= upgCost;
-      state.castleCannonLevel = nextLvl;
-      AudioCue.build();
-      spawnBurst(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 25, "#fde047", 22);
-      spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 52, `CASTLE LV.${nextLvl}`, "#fde047");
-      renderTowerPicker();
+      state.gold += BONUS_QUIZ_GOLD;
+      state.score += 15;
+      spawnPopup(440, 170, `+${BONUS_QUIZ_GOLD}g BONUS!`, "#4ade80", 16);
       refreshHud(true);
+      saveRunState();
     },
     onFail: () => {
-      spawnPopup(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 45, "Gold Kept — Try Again", "#cbd5e1");
+      spawnPopup(440, 170, "0g Penalty — Keep Farming!", "#cbd5e1");
     }
   });
 }
 
-function triggerCastleScreenBurst() {
-  if (state.modalOpen || state.submittingScore) return;
-  if (state.gold < CASTLE_BURST_GOLD_COST) {
-    spawnPopup(440, 190, `Need ${CASTLE_BURST_GOLD_COST}g for Castle Burst!`, "#fb7185");
-    return;
+function resellTowerAtPad(padIndex) {
+  const tower = state.towers.find(t => t.padIndex === padIndex);
+  if (!tower) return false;
+  const lockSec = getLockRemainingSec(tower.subject);
+  if (lockSec > 0) {
+    spawnPopup(tower.x, tower.y - 24, `LOCKED (${Math.ceil(lockSec)}s) — NO RESALE`, "#fb7185");
+    return true;
   }
-
-  state.gold -= CASTLE_BURST_GOLD_COST;
-  state.castleCannonInstalled = true;
-  state.castleCannonRecoil = 1.2;
-  state.screenShake = 1.1;
-  state.stormFlash = 0.75;
-  AudioCue.storm();
-
-  state.stormEffects.push({
-    type: "ring",
-    x: CASTLE_ANCHOR.x,
-    y: CASTLE_ANCHOR.y - 20,
-    radius: 20,
-    maxRadius: 680,
-    life: 0.75,
-    maxLife: 0.75,
-    color: "#fde047"
-  });
-
-  const slainCount = state.demons.length;
-  let totalGoldGain = 0;
-  let totalScoreGain = 0;
-
-  state.demons.forEach(d => {
-    totalGoldGain += d.goldReward || 0;
-    totalScoreGain += d.scoreReward || 0;
-    pushStormBolt(d.x, d.y, "#fde047");
-    spawnBurst(d.x, d.y, "#fde047", 22);
-    spawnPopup(d.x, d.y - 20, "💥 ANNIHILATED!", "#fde047");
-  });
-
-  state.demons = [];
-  state.gold += totalGoldGain;
-  state.score += totalScoreGain + slainCount * 15;
-
-  spawnPopup(
-    440,
-    155,
-    slainCount > 0
-      ? `🏰 CASTLE BURST! ${slainCount} FOES DESTROYED (+${totalGoldGain}g)`
-      : "🏰 CASTLE BURST FIRED! (-1000g)",
-    "#fde047",
-    15
-  );
+  const refund = Math.max(0, (tower.totalSpent || BASE_CANNON_COST) - 10);
+  state.towers = state.towers.filter(t => t.padIndex !== padIndex);
+  state.gold += refund;
+  AudioCue.build();
+  spawnBurst(tower.x, tower.y, "#fde047", 14);
+  spawnPopup(tower.x, tower.y - 22, `SOLD +${refund}g`, "#fde047");
   renderTowerPicker();
   refreshHud(true);
+  saveRunState();
+  return true;
 }
 
 /* ============================================================================
-6. FULL-SCREEN QUESTION MODAL, 90s TIMER & POST-ANSWER REVIEW
+   6. QUESTION MODAL (UN-TIMED EXPLANATION + WELLBEING GATE + 60s LOCK)
    ============================================================================ */
 function finishQuestionModal() {
   const ch = state.currentChallenge;
@@ -949,32 +1040,36 @@ function finishQuestionModal() {
 
   document.getElementById("questionModal").classList.remove("open");
   state.modalOpen = false;
+  state.pausedForModal = false;
   state.currentChallenge = null;
 
   if (ch.answeredRight) {
-    triggerTest90QuizStrike(ch.fastAnswer);
     if (ch.onSuccess) ch.onSuccess(ch.fastAnswer);
-  } else if (ch.onFail) {
-    ch.onFail();
+  } else {
+    if (ch.countsTowardLock && ch.subject) {
+      lockSubjectFor60s(ch.subject);
+    }
+    if (ch.onFail) ch.onFail();
   }
 }
 
-function openQuestionPrompt({ subject, headerText, onSuccess, onFail }) {
-  const q = selectQuestion(subject);
+function openQuestionPrompt({ question, subject, headerText, countsTowardLock = true, onSuccess, onFail }) {
+  const q = question || selectQuestion(subject);
   if (!q) {
     if (onFail) onFail();
     return;
   }
 
-  const seconds = questionDuration();
-
   state.modalOpen = true;
+  state.pausedForModal = true;
   clearInterval(state.questionTicker);
 
   state.currentChallenge = {
     q,
-    totalSec: seconds,
-    leftSec: seconds,
+    subject,
+    countsTowardLock,
+    totalSec: QUESTION_TIMER_SECONDS,
+    leftSec: QUESTION_TIMER_SECONDS,
     attempted: false,
     answeredRight: false,
     fastAnswer: false,
@@ -983,16 +1078,13 @@ function openQuestionPrompt({ subject, headerText, onSuccess, onFail }) {
     onFail
   };
 
-  const displaySub = q.subjectLabel || headerText || `${subject.toUpperCase()}`;
-  document.getElementById("qSubjectBadge").textContent = headerText || displaySub.toUpperCase();
+  document.getElementById("qSubjectBadge").textContent = headerText || (q.subjectLabel || subject).toUpperCase();
+  const normSub = canonicalSubject(q.subject);
   document.getElementById("qTierBadge").textContent =
-    canonicalSubject(q.subject) === "moral" ? "Moral Values" : tierLabel(q.difficulty || computeTier());
+    (normSub === "wellbeing" || normSub === "moral") ? "Wellbeing Gate" : tierLabel(q.difficulty || computeTier());
 
-  const meterWrap = document.getElementById("qMeterWrap");
-  const timerBadge = document.getElementById("qTimerBadge");
-  meterWrap.style.display = "block";
-  timerBadge.textContent = `${seconds.toFixed(1)}s`;
-
+  document.getElementById("qMeterWrap").style.display = "block";
+  document.getElementById("qTimerBadge").textContent = `${QUESTION_TIMER_SECONDS.toFixed(1)}s`;
   document.getElementById("qFeedbackArea").style.display = "none";
   document.getElementById("qFeedbackText").innerHTML = "";
   document.getElementById("peekLangBtn").style.display = state.lang === "dual" ? "none" : "inline-block";
@@ -1003,15 +1095,12 @@ function openQuestionPrompt({ subject, headerText, onSuccess, onFail }) {
   updateQuestionTimerBar();
   state.questionTicker = setInterval(() => {
     const ch = state.currentChallenge;
-    if (!ch || ch.finished) return;
+    if (!ch || ch.finished || ch.attempted) return;
     ch.leftSec -= 0.1;
     if (ch.leftSec <= 0) {
       ch.leftSec = 0;
       updateQuestionTimerBar();
-      if (!ch.attempted) {
-        resolveQuestion(-1);
-      }
-      finishQuestionModal();
+      resolveQuestion(-1);
     } else {
       updateQuestionTimerBar();
     }
@@ -1035,25 +1124,16 @@ function renderPromptBody() {
   const enText = String(q.prompt?.en || "").trim();
   const hiText = String(q.prompt?.hi || "").trim();
   const hasDistinctHi = hiText && hiText !== enText;
-
-  const isDual = state.lang === "dual";
-  const showSecondary = isDual || q.peekActive;
+  const showSecondary = state.lang === "dual" || q.peekActive;
   const primaryIsHi = state.lang === "hi";
 
   const promptBox = document.getElementById("qPromptArea");
-  if (primaryIsHi) {
-    const mainHi = hiText || enText;
-    promptBox.innerHTML = `<div class="q-stem-main">${mainHi}</div>` +
-      (showSecondary && enText !== mainHi ? `<div class="q-stem-sub">EN: ${enText}</div>` : "");
-  } else {
-    const mainEn = enText || hiText;
-    promptBox.innerHTML = `<div class="q-stem-main">${mainEn}</div>` +
-      (showSecondary && hasDistinctHi ? `<div class="q-stem-sub">हिन्दी: ${hiText}</div>` : "");
-  }
+  promptBox.innerHTML = primaryIsHi
+    ? `<div class="q-stem-main">${hiText || enText}</div>` + (showSecondary && enText !== hiText ? `<div class="q-stem-sub">EN: ${enText}</div>` : "")
+    : `<div class="q-stem-main">${enText || hiText}</div>` + (showSecondary && hasDistinctHi ? `<div class="q-stem-sub">हिन्दी: ${hiText}</div>` : "");
 
   const choicesBox = document.getElementById("qChoicesArea");
   choicesBox.innerHTML = "";
-
   q.shuffledEn.forEach((enOpt, idx) => {
     const hiOpt = String(q.shuffledHi[idx] || enOpt).trim();
     const optHasDistinctHi = hiOpt && hiOpt !== enOpt;
@@ -1065,51 +1145,11 @@ function renderPromptBody() {
       if (idx === q.shuffledAnswer) btn.classList.add("correct");
       else if (idx === ch.chosenIdx) btn.classList.add("wrong");
     }
-
-    if (primaryIsHi) {
-      const mainChoice = hiOpt || enOpt;
-      btn.innerHTML = (showSecondary && optHasDistinctHi)
-        ? `<strong>${String.fromCharCode(65 + idx)}.</strong> ${mainChoice} <span style="color:var(--muted);">(${enOpt})</span>`
-        : `<strong>${String.fromCharCode(65 + idx)}.</strong> ${mainChoice}`;
-    } else {
-      const mainChoice = enOpt || hiOpt;
-      btn.innerHTML = (showSecondary && optHasDistinctHi)
-        ? `<strong>${String.fromCharCode(65 + idx)}.</strong> ${mainChoice} <span style="color:var(--muted);">/ ${hiOpt}</span>`
-        : `<strong>${String.fromCharCode(65 + idx)}.</strong> ${mainChoice}`;
-    }
+    btn.innerHTML = primaryIsHi
+      ? (showSecondary && optHasDistinctHi ? `<strong>${String.fromCharCode(65 + idx)}.</strong> ${hiOpt} <span style="color:var(--muted);">(${enOpt})</span>` : `<strong>${String.fromCharCode(65 + idx)}.</strong> ${hiOpt}`)
+      : (showSecondary && optHasDistinctHi ? `<strong>${String.fromCharCode(65 + idx)}.</strong> ${enOpt} <span style="color:var(--muted);">/ ${hiOpt}</span>` : `<strong>${String.fromCharCode(65 + idx)}.</strong> ${enOpt}`);
     btn.onclick = () => resolveQuestion(idx);
     choicesBox.appendChild(btn);
-  });
-}
-
-function triggerTest90QuizStrike(swift) {
-  if (state.mode !== "test90" || state.demons.length === 0) return;
-
-  const target = state.demons.reduce((best, cur) =>
-    (cur.wpIndex > best.wpIndex || (cur.wpIndex === best.wpIndex && cur.hp > best.hp)) ? cur : best
-  , state.demons[0]);
-
-  const strikeDmg = swift ? 38 : 24;
-  damageDemon(target, strikeDmg);
-  target.hitFlash = 0.22;
-
-  AudioCue.strike();
-  state.zapArcs.push({
-    x1: CASTLE_ANCHOR.x,
-    y1: CASTLE_ANCHOR.y,
-    x2: target.x,
-    y2: target.y,
-    color: swift ? "#fde047" : "#38bdf8",
-    life: 0.35
-  });
-  spawnBurst(target.x, target.y, swift ? "#fde047" : "#38bdf8", 16);
-  spawnPopup(target.x, target.y - 20, `⚡ QUIZ STRIKE -${strikeDmg}!`, swift ? "#fde047" : "#38bdf8");
-
-  state.demons.forEach(other => {
-    if (other !== target && Math.hypot(other.x - target.x, other.y - target.y) <= 65) {
-      damageDemon(other, Math.round(strikeDmg * 0.45));
-      other.hitFlash = 0.14;
-    }
   });
 }
 
@@ -1118,6 +1158,8 @@ function resolveQuestion(choiceIdx) {
   if (!ch || ch.attempted || ch.finished) return;
   ch.attempted = true;
   ch.chosenIdx = choiceIdx;
+  clearInterval(state.questionTicker);
+  state.questionTicker = null;
 
   const q = ch.q;
   const subKey = canonicalSubject(q.subject) || q.subject;
@@ -1126,13 +1168,14 @@ function resolveQuestion(choiceIdx) {
   ch.answeredRight = isRight;
   ch.fastAnswer = fastAnswer;
 
-  ensureStatBucket(subKey);
-  state.stats[subKey].asked++;
-  if (isRight) state.stats[subKey].right++;
-  refreshMastery();
+  if (!q.isBonus) {
+    ensureStatBucket(subKey);
+    state.stats[subKey].asked++;
+    if (isRight) state.stats[subKey].right++;
+    refreshMastery();
+  }
 
-  const optionButtons = document.querySelectorAll("#qChoicesArea .choice-opt");
-  optionButtons.forEach((b, i) => {
+  document.querySelectorAll("#qChoicesArea .choice-opt").forEach((b, i) => {
     b.disabled = true;
     if (i === q.shuffledAnswer) b.classList.add("correct");
     else if (i === choiceIdx) b.classList.add("wrong");
@@ -1146,34 +1189,28 @@ function resolveQuestion(choiceIdx) {
   if (isRight) {
     AudioCue.win();
     state.wrongStreak = 0;
-    if (state.tierOffset > 0 && Math.random() < 0.4) state.tierOffset--;
-
-    const pts = fastAnswer ? 40 : 25;
-    state.score += pts;
-    const manaBefore = state.mana;
-    state.mana = Math.min(MANA_CAP, state.mana + (fastAnswer ? 16 : 10));
-    if (state.mana > manaBefore) spawnPopup(780, 140, `+${state.mana - manaBefore} mana`, "#c4b5fd", 16);
-
-    const strikeNote = (state.mode === "test90" && state.demons.length > 0)
-      ? " • Quiz Strike fired!"
-      : "";
-
-    fbText.innerHTML = `<strong style="color:#86efac;">${fastAnswer ? "Swift & Right! +" + pts + " pts" : "Correct! +" + pts + " pts"}${strikeNote}</strong> ${expText}`;
+    if (!q.isBonus) {
+      const pts = fastAnswer ? 40 : 25;
+      state.score += pts;
+      state.mana = Math.min(SHAKTI_CAP, state.mana + (fastAnswer ? 20 : 15));
+    }
+    fbText.innerHTML = `<strong style="color:#86efac;">${fastAnswer ? "Swift & Right!" : "Correct!"}</strong> ${expText}`;
   } else {
     AudioCue.lose();
     state.wrongStreak++;
-    if (state.wrongStreak >= 2) {
-      state.tierOffset = Math.max(-1, state.tierOffset - 1);
-      state.wrongStreak = 0;
+    if (ch.countsTowardLock && ch.subject && ch.subject !== "wellbeing") {
+      fbText.innerHTML = `<strong style="color:#fda4af;">${choiceIdx === -1 ? "Time's Up!" : "Not Quite!"}</strong> ${SUBJECT_LOCK_SECONDS}s subject lock applied. ${expText}`;
+    } else {
+      fbText.innerHTML = `<strong style="color:#fda4af;">${choiceIdx === -1 ? "Time's Up!" : "Not Quite!"}</strong> ${expText}`;
     }
-    fbText.innerHTML = `<strong style="color:#fda4af;">${choiceIdx === -1 ? "Time's Up!" : "Not Quite!"}</strong> ${expText}`;
   }
 
   refreshHud(true);
+  saveRunState();
 }
 
 /* ============================================================================
-7. WAVE SPAWNING (ALL AVAILABLE SUBJECTS MIXED FROM WAVE 1), TOWER BUILD/UPGRADE & SIMULATION LOOP
+   7. WAVES, TOWER PLACEMENT, SIMULATION & RENDERING
    ============================================================================ */
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
@@ -1201,227 +1238,114 @@ function spawnPopup(x, y, text, color = "#fde047", size = 13) {
 
 function beginWave() {
   if (state.waveActive || state.modalOpen || state.submittingScore) return;
+  AudioCue.unlock();
   state.waveActive = true;
   state.waveTimeLeft = WAVE_CLOCK_SECONDS;
   const waveBtn = document.getElementById("startWaveBtn");
   waveBtn.disabled = true;
-  waveBtn.textContent = state.mode === "test90" ? `Wave ${state.wave} Running (90s)...` : `Wave ${state.wave} In Progress...`;
+  waveBtn.textContent = `Wave ${state.wave} In Progress...`;
   state.spawnQueue = [];
 
   const activePath = getActivePath();
-  const isTest90 = state.mode === "test90";
   const subjects = getAvailableSubjectKeys();
   const mixPool = subjects.length > 0 ? subjects : ["maths"];
+  const speedMult = getWaveSpeedMultiplier();
+  const isBossWave = state.wave % 3 === 0;
+  const count = Math.max(5 + state.wave, mixPool.length * 2);
 
-  const pickMixedSubject = (idx) => {
-    if (idx < mixPool.length) return mixPool[idx];
-    return mixPool[Math.floor(Math.random() * mixPool.length)];
-  };
+  for (let i = 0; i < count; i++) {
+    const subKey = mixPool[i % mixPool.length];
+    const spec = state.activeTowers[subKey] || BASE_TOWER_SPECS[subKey];
+    const boss = isBossWave && i === count - 1;
+    const baseHp = boss ? 340 + state.wave * 110 : 52 + state.wave * 26;
+    const baseSpd = (boss ? 28 : 34) * speedMult;
 
-  if (!isTest90 && !state.endless && state.wave === 1) {
-    const count = Math.max(4, mixPool.length * 2);
-    for (let i = 0; i < count; i++) {
-      const subKey = pickMixedSubject(i);
-      const spec = state.activeTowers[subKey] || BASE_TOWER_SPECS[subKey];
-      state.spawnQueue.push({
-        subject: subKey,
-        subjectLabel: spec?.label || subKey.toUpperCase(),
-        color: spec?.primary || "#fb923c",
-        hp: 26,
-        maxHp: 26,
-        speed: 26,
-        goldReward: 8,
-        scoreReward: 22,
-        castleDamage: 10,
-        isBoss: false,
-        isScout: i === 0,
-        path: activePath
-      });
-    }
-    state.spawnDelay = 0.35;
-  } else if (!isTest90 && !state.endless && state.wave === 2) {
-    const count = Math.max(6, mixPool.length * 2);
-    for (let i = 0; i < count; i++) {
-      const subKey = pickMixedSubject(i);
-      const spec = state.activeTowers[subKey] || BASE_TOWER_SPECS[subKey];
-      state.spawnQueue.push(applyEnemyKind({
-        subject: subKey,
-        subjectLabel: spec?.label || subKey.toUpperCase(),
-        color: spec?.primary || "#fb923c",
-        hp: 40,
-        maxHp: 40,
-        speed: 34,
-        goldReward: 9,
-        scoreReward: 28,
-        castleDamage: 12,
-        isBoss: false,
-        isScout: false,
-        path: activePath
-      }, pickEnemyKind(i, 2)));
-    }
-    state.spawnDelay = 0.3;
-  } else {
-    const isBossWave = state.wave % 3 === 0;
-    const powerScale = Math.max(1, state.wave - (isTest90 ? 0 : 1));
-    const baseCount = isTest90
-      ? (isBossWave ? 5 + state.wave : 5 + Math.round(state.wave * 1.4))
-      : (isBossWave ? 5 + state.wave : 5 + Math.round(state.wave * 1.7));
-    const count = Math.max(baseCount, mixPool.length);
-
-    for (let i = 0; i < count; i++) {
-      const subKey = pickMixedSubject(i);
-      const spec = state.activeTowers[subKey] || BASE_TOWER_SPECS[subKey];
-      const boss = isBossWave && i === count - 1;
-      const miniGuard = isBossWave && i === count - 2 && state.wave >= 6;
-      const baseHp = boss
-        ? 210 + powerScale * 90
-        : (miniGuard ? 110 + powerScale * 34 : 34 + powerScale * 20 + Math.pow(powerScale, 2) * 4.6);
-      const hp = isTest90 ? Math.round(baseHp * 0.88) : Math.round(baseHp);
-
-      const speed = boss
-        ? Math.min(64, (isTest90 ? 33 : 28) + powerScale * 2.8)
-        : Math.min(115, (isTest90 ? 38 : 30) + powerScale * 5.2);
-
-      const foe = {
-        subject: subKey,
-        subjectLabel: spec?.label || subKey.toUpperCase(),
-        color: spec?.primary || "#fb923c",
-        hp,
-        maxHp: hp,
-        speed,
-        goldReward: boss ? 32 : (miniGuard ? 16 : 8 + Math.min(8, powerScale)),
-        scoreReward: boss ? 150 : 25 + powerScale * 6,
-        castleDamage: boss ? 32 : 12 + Math.min(18, powerScale * 2),
-        isBoss: boss || miniGuard,
-        isScout: false,
-        path: activePath
-      };
-      state.spawnQueue.push(isBossWave ? foe : applyEnemyKind(foe, pickEnemyKind(i, state.wave)));
-    }
-    state.spawnDelay = 0.25;
+    const foe = {
+      id: nextDemonId++,
+      subject: subKey,
+      subjectLabel: spec?.label || subKey.toUpperCase(),
+      color: spec?.primary || "#fb923c",
+      hp: baseHp,
+      maxHp: baseHp,
+      speed: baseSpd,
+      baseSpeed: baseSpd,
+      powerMult: 1,
+      goldReward: boss ? 35 : 10,
+      scoreReward: boss ? 150 : 25,
+      castleDamage: boss ? 95 : 35,
+      isBoss: boss,
+      path: activePath
+    };
+    state.spawnQueue.push(boss ? foe : applyEnemyKind(foe, pickEnemyKind(i, state.wave)));
   }
 
+  state.spawnDelay = 0.35;
   refreshHud(false);
+  saveRunState();
 }
 
 function buildSkyLightningBolt(targetX, targetY) {
   const startX = targetX + (Math.random() - 0.5) * 90;
   const pts = [{ x: startX, y: 0 }];
-  const segments = 9;
-  for (let s = 1; s < segments; s++) {
-    const t = s / segments;
-    const bx = startX + (targetX - startX) * t + (Math.random() - 0.5) * 40;
-    const by = targetY * t;
-    pts.push({ x: bx, y: by });
+  for (let s = 1; s < 9; s++) {
+    const t = s / 9;
+    pts.push({ x: startX + (targetX - startX) * t + (Math.random() - 0.5) * 40, y: targetY * t });
   }
   pts.push({ x: targetX, y: targetY });
   return pts;
 }
 
-function buildBoltBranches(points) {
-  const branches = [];
-  for (let i = 2; i < points.length - 2; i += 2) {
-    if (Math.random() < 0.6) {
-      const p = points[i];
-      const dir = Math.random() < 0.5 ? -1 : 1;
-      branches.push([
-        p,
-        { x: p.x + dir * (14 + Math.random() * 18), y: p.y + 14 + Math.random() * 12 },
-        { x: p.x + dir * (26 + Math.random() * 22), y: p.y + 30 + Math.random() * 16 }
-      ]);
-    }
-  }
-  return branches;
-}
-
 function pushStormBolt(x, y, color) {
-  const points = buildSkyLightningBolt(x, y);
-  state.stormEffects.push({
-    type: "bolt",
-    points,
-    branches: buildBoltBranches(points),
-    life: 0.7,
-    maxLife: 0.7,
-    color
-  });
+  state.stormEffects.push({ type: "bolt", points: buildSkyLightningBolt(x, y), life: 0.65, maxLife: 0.65, color });
 }
 
-// 100-Mana Ultimate Storm reduces every active enemy's HP down to 10%
+// Wellbeing Gate for Ultimate Storm (100 Shakti):
+// Right: 5s freeze + 20% power reduction; Wrong/Expiry: -40 Shakti
 function triggerUltimateStorm() {
-  if (state.mana < STORM_MANA_COST || state.modalOpen || state.submittingScore) return;
-  const pickedSub = getRandomAvailableSubject();
-
+  if (state.mana < STORM_SHAKTI_COST || state.modalOpen || state.submittingScore) return;
+  AudioCue.unlock();
+  const q = selectWellbeingQuestionForClass(Number(state.user?.classNum || 10));
   openQuestionPrompt({
-    subject: pickedSub,
-    headerText: "⚡ ULTIMATE STORM (100 MANA) • ANSWER TO UNLEASH",
+    question: q,
+    subject: "wellbeing",
+    headerText: "⚡ WELLBEING GATE • ULTIMATE STORM (100 SHAKTI)",
+    countsTowardLock: false,
     onSuccess: () => {
-      if (state.mana < STORM_MANA_COST) return;
-      state.mana -= STORM_MANA_COST;
-      state.screenShake = 1.0;
-      state.stormFlash = 0.8;
+      state.mana = Math.max(0, state.mana - STORM_SHAKTI_COST);
+      state.screenShake = 0.9;
+      state.stormFlash = 0.7;
       AudioCue.storm();
 
-      state.stormEffects.push({
-        type: "ring",
-        x: 440,
-        y: 225,
-        radius: 18,
-        maxRadius: 520,
-        life: 0.8,
-        maxLife: 0.8,
-        color: "#e879f9"
+      state.demons.forEach(d => {
+        d.freezeTimer = Math.max(d.freezeTimer || 0, 5.0);
+        d.powerMult = Math.max(0.2, (d.powerMult || 1) * 0.8);
+        d.hitFlash = 0.3;
+        pushStormBolt(d.x, d.y, "#e879f9");
+        spawnBurst(d.x, d.y, "#e879f9", 18);
+        spawnPopup(d.x, d.y - 24, "❄️ 5s FREEZE • -20% PWR", "#f0abfc");
       });
-      [120, 330, 560, 760].forEach((bx, idx) => {
-        pushStormBolt(bx + (Math.random() - 0.5) * 60, 200 + Math.random() * 200, idx % 2 === 0 ? "#a5f3fc" : "#f0abfc");
-      });
-
-      state.demons.forEach((d, idx) => {
-        const tenPctHp = Math.max(1, Math.round(d.maxHp * 0.1));
-        const prevHp = d.hp;
-        d.hp = Math.min(d.hp, tenPctHp);
-        d.shield = 0;
-        d.hitFlash = 0.28;
-        d.freezeTimer = Math.max(d.freezeTimer || 0, 0.75);
-
-        pushStormBolt(d.x, d.y, idx % 2 === 0 ? "#38bdf8" : "#f0abfc");
-        state.stormEffects.push({
-          type: "ring",
-          x: d.x,
-          y: d.y,
-          radius: 8,
-          maxRadius: 68,
-          life: 0.48,
-          maxLife: 0.48,
-          color: "#fde047"
-        });
-        spawnBurst(d.x, d.y, "#e879f9", 22);
-        const reducedBy = Math.max(0, prevHp - d.hp);
-        spawnPopup(d.x, d.y - 22, `⚡ 10% HP (-${reducedBy})`, "#f0abfc");
-      });
-
-      if (state.demons.length === 0) {
-        [240, 440, 640].forEach((bx, idx) => {
-          pushStormBolt(bx, 222, idx % 2 === 0 ? "#38bdf8" : "#f0abfc");
-          spawnBurst(bx, 222, "#38bdf8", 18);
-        });
-      }
-
       state.score += 75;
-      spawnPopup(440, 175, "⚡ ULTIMATE STORM! FOES REDUCED TO 10% HP", "#f0abfc");
       refreshHud(true);
+      saveRunState();
+    },
+    onFail: () => {
+      state.mana = Math.max(0, state.mana - 40);
+      spawnPopup(440, 175, "Wellbeing Missed: -40 Shakti", "#fb7185", 15);
+      refreshHud(true);
+      saveRunState();
     }
   });
 }
 
 function handleBoardClick(evt) {
   if (state.modalOpen || state.submittingScore) return;
+  AudioCue.unlock();
   const rect = canvas.getBoundingClientRect();
   const px = (evt.clientX - rect.left) * (canvas.width / rect.width);
   const py = (evt.clientY - rect.top) * (canvas.height / rect.height);
 
-  // Check universal Castle Cannon click on the castle
   if (Math.hypot(px - CASTLE_ANCHOR.x, py - (CASTLE_ANCHOR.y - 25)) <= 46) {
-    handleCastleCannonAction();
+    handleTandavReloadOrFire();
     return;
   }
 
@@ -1430,86 +1354,99 @@ function handleBoardClick(evt) {
 
   for (let idx = 0; idx < BUILD_PADS.length; idx++) {
     const pad = BUILD_PADS[idx];
-    if (Math.hypot(px - pad.x, py - pad.y) <= hitR) {
-      const existing = state.towers.find(t => t.padIndex === idx);
+    if (Math.hypot(px - pad.x, py - pad.y) > hitR) continue;
 
-      if (existing) {
-        if (existing.level >= maxLvl) {
-          const hint = !state.endless
-            ? "MAX LV.3 (LV.9 IN ENDLESS)"
-            : `MAX LEVEL (${maxLvl})`;
-          spawnPopup(existing.x, existing.y - 22, hint, existing.primary);
-          return;
-        }
-        const cfg = state.activeTowers[existing.subject] || BASE_TOWER_SPECS[existing.subject];
-        const nextLvl = existing.level + 1;
-        openQuestionPrompt({
-          subject: existing.subject,
-          headerText: `UPGRADE ${cfg.label.toUpperCase()} → LV.${nextLvl}`,
-          onSuccess: (swift) => {
-            existing.level = nextLvl;
-            existing.range = getTowerRangeForLevel(cfg, existing.level);
-            const endlessScale = existing.level >= 4 ? 1.35 : 1;
-            existing.damage += Math.round(((cfg.upgradeDmgBonus || 12) + (swift ? 4 : 0)) * endlessScale);
-            existing.fireRate = Math.max(0.24, existing.fireRate * 0.86);
-            AudioCue.build();
-            spawnBurst(existing.x, existing.y, existing.primary, existing.level >= 4 ? 26 : 18);
-            spawnPopup(existing.x, existing.y - 24, `LV.${existing.level} • RANGE ${existing.range}`, existing.primary);
-          }
-        });
+    const existing = state.towers.find(t => t.padIndex === idx);
+    if (existing) {
+      if (evt.shiftKey) {
+        resellTowerAtPad(idx);
         return;
       }
-
-      if (state.selectedSubject === CASTLE_CANNON_KEY) {
-        handleCastleCannonAction();
+      const lockSec = getLockRemainingSec(existing.subject);
+      if (lockSec > 0) {
+        spawnPopup(existing.x, existing.y - 24, `LOCKED (${Math.ceil(lockSec)}s)`, "#fb7185");
         return;
       }
-
-      const cfg = state.activeTowers[state.selectedSubject];
-      if (!cfg) {
-        spawnPopup(pad.x, pad.y - 20, "No Subject Tile Selected", "#fb7185");
+      if (existing.level >= maxLvl) {
+        spawnPopup(existing.x, existing.y - 22, state.endless ? `MAX LV.${maxLvl}` : "MAX LV.3 (LV.9 ENDLESS)", existing.primary);
         return;
       }
-
-      if (state.gold < cfg.cost) {
-        spawnPopup(pad.x, pad.y - 20, `Need ${cfg.cost}g!`, "#fb7185");
+      const upgCost = BASE_CANNON_COST + existing.level * UPGRADE_CANNON_STEP;
+      if (state.gold < upgCost) {
+        spawnPopup(existing.x, existing.y - 22, `Need ${upgCost}g!`, "#fb7185");
         return;
       }
-
+      const cfg = state.activeTowers[existing.subject] || BASE_TOWER_SPECS[existing.subject];
+      const nextLvl = existing.level + 1;
       openQuestionPrompt({
-        subject: cfg.key,
-        headerText: `BUILD ${cfg.label.toUpperCase()} (${cfg.cost}g)`,
+        subject: existing.subject,
+        headerText: `UPGRADE ${cfg.label.toUpperCase()} → LV.${nextLvl} (${upgCost}g)`,
         onSuccess: (swift) => {
-          if (state.gold < cfg.cost) return;
-          state.gold -= cfg.cost;
-          const startRange = getTowerRangeForLevel(cfg, 1);
-          state.towers.push({
-            padIndex: idx,
-            x: pad.x,
-            y: pad.y,
-            subject: cfg.key,
-            level: 1,
-            cooldown: 0,
-            angle: 0,
-            recoil: 0,
-            damage: cfg.damage + (swift ? 4 : 0),
-            range: startRange,
-            fireRate: cfg.fireRate,
-            primary: cfg.primary,
-            accent: cfg.accent
-          });
+          if (state.gold < upgCost) return;
+          state.gold -= upgCost;
+          existing.totalSpent = (existing.totalSpent || BASE_CANNON_COST) + upgCost;
+          existing.level = nextLvl;
+          existing.range = getTowerRangeForLevel(cfg, nextLvl);
+          existing.damage += 12 + (swift ? 4 : 0);
+          existing.fireRate = Math.max(0.25, existing.fireRate * 0.88);
           AudioCue.build();
-          spawnBurst(pad.x, pad.y, cfg.primary, 15);
-          spawnPopup(pad.x, pad.y - 22, `-${cfg.cost}g BUILT!`, "#fde047");
-          renderTowerPicker();
+          spawnBurst(existing.x, existing.y, existing.primary, 18);
+          spawnPopup(existing.x, existing.y - 24, `LV.${nextLvl}`, existing.primary);
           refreshHud(true);
-        },
-        onFail: () => {
-          spawnPopup(pad.x, pad.y - 20, "Gold Kept — Try Again", "#cbd5e1");
+          saveRunState();
         }
       });
       return;
     }
+
+    if (state.selectedSubject === CASTLE_CANNON_KEY) {
+      handleTandavReloadOrFire();
+      return;
+    }
+
+    const cfg = state.activeTowers[state.selectedSubject];
+    if (!cfg) return;
+    const lockSec = getLockRemainingSec(cfg.key);
+    if (lockSec > 0) {
+      spawnPopup(pad.x, pad.y - 22, `LOCKED (${Math.ceil(lockSec)}s)`, "#fb7185");
+      return;
+    }
+    if (state.gold < cfg.cost) {
+      spawnPopup(pad.x, pad.y - 22, `Need ${cfg.cost}g!`, "#fb7185");
+      return;
+    }
+
+    openQuestionPrompt({
+      subject: cfg.key,
+      headerText: `BUILD ${cfg.label.toUpperCase()} (${cfg.cost}g)`,
+      onSuccess: (swift) => {
+        if (state.gold < cfg.cost) return;
+        state.gold -= cfg.cost;
+        state.towers.push({
+          padIndex: idx,
+          x: pad.x,
+          y: pad.y,
+          subject: cfg.key,
+          level: 1,
+          cooldown: 0,
+          angle: 0,
+          recoil: 0,
+          damage: cfg.damage + (swift ? 4 : 0),
+          range: getTowerRangeForLevel(cfg, 1),
+          fireRate: cfg.fireRate,
+          totalSpent: cfg.cost,
+          targetMode: "first",
+          primary: cfg.primary,
+          accent: cfg.accent
+        });
+        AudioCue.build();
+        spawnBurst(pad.x, pad.y, cfg.primary, 15);
+        renderTowerPicker();
+        refreshHud(true);
+        saveRunState();
+      }
+    });
+    return;
   }
 }
 
@@ -1523,17 +1460,11 @@ function stepSimulation(dt) {
     state.waveTimeLeft = Math.max(0, state.waveTimeLeft - dt);
     refreshHud(false);
     if (state.waveTimeLeft <= 0) {
-      const breachLoss = Math.min(state.hp, 15 + state.demons.length * 8);
-      state.hp = Math.max(0, state.hp - breachLoss);
+      state.hp = Math.max(0, state.hp - (80 + state.demons.length * 25));
       state.demons = [];
       state.spawnQueue = [];
       state.waveActive = false;
-      spawnPopup(795, 190, `90S TIME UP! -${breachLoss} HP`, "#fb7185");
-      refreshHud(false);
-      if (state.hp <= 0) {
-        concludeMatch(false);
-        return;
-      }
+      if (state.hp <= 0) { concludeMatch(false); return; }
       completeWaveStep();
       return;
     }
@@ -1551,16 +1482,12 @@ function stepSimulation(dt) {
         y: route[0].y,
         wpIndex: 1,
         slowTimer: 0,
-        slowStrength: BASE_TOWER_SPECS.grammar.slowFactor,
         freezeTimer: 0,
         hitFlash: 0,
         shield: next.shield || 0,
-        maxShield: next.maxShield || 0,
-        flap: Math.random() * Math.PI * 2
+        maxShield: next.maxShield || 0
       });
-      state.spawnDelay = state.mode === "test90"
-        ? Math.max(0.35, 0.92 - state.wave * 0.05)
-        : (state.wave === 1 ? 1.12 : (state.wave === 2 ? 0.96 : Math.max(0.4, 0.94 - state.wave * 0.05)));
+      state.spawnDelay = Math.max(0.38, 0.95 - state.wave * 0.05);
     }
   }
 
@@ -1574,135 +1501,83 @@ function stepSimulation(dt) {
       state.gold += d.goldReward;
       state.score += d.scoreReward;
       spawnBurst(d.x, d.y, d.color || "#fb923c", d.isBoss ? 22 : 12);
-      spawnPopup(d.x, d.y - 16, `+${d.goldReward} gold`, "#fde047", 15);
+      spawnPopup(d.x, d.y - 16, `+${d.goldReward}g`, "#fde047", 14);
       state.demons.splice(i, 1);
       refreshHud(true);
       continue;
     }
 
     if (d.slowTimer > 0) d.slowTimer -= dt;
-    const isFrozen = d.freezeTimer > 0;
-    const speedNow = isFrozen
-      ? 0
-      : (d.slowTimer > 0 ? d.speed * (d.slowStrength || 0.65) : d.speed);
-
+    const speedNow = d.freezeTimer > 0 ? 0 : (d.slowTimer > 0 ? d.speed * 0.65 : d.speed);
     const targetPt = route[d.wpIndex] || route[route.length - 1];
     const dx = targetPt.x - d.x;
     const dy = targetPt.y - d.y;
     const dist = Math.hypot(dx, dy);
 
-    if (!isFrozen && dist < 3.5) {
+    if (d.freezeTimer <= 0 && dist < 3.5) {
       d.wpIndex++;
       if (d.wpIndex >= route.length) {
-        state.hp = Math.max(0, state.hp - d.castleDamage);
+        const breachDmg = Math.round(d.castleDamage * (d.powerMult || 1));
+        state.hp = Math.max(0, state.hp - breachDmg);
         AudioCue.lose();
-        spawnBurst(805, 222, "#fb7185", 18);
-        spawnPopup(785, 185, `-${d.castleDamage} CASTLE HP!`, "#fb7185");
+        spawnPopup(785, 185, `-${breachDmg} HP`, "#fb7185");
         state.demons.splice(i, 1);
         refreshHud(false);
-        if (state.hp <= 0) {
-          concludeMatch(false);
-          return;
-        }
+        if (state.hp <= 0) { concludeMatch(false); return; }
       }
-    } else if (!isFrozen && dist > 0) {
+    } else if (d.freezeTimer <= 0 && dist > 0) {
       d.x += (dx / dist) * speedNow * dt;
       d.y += (dy / dist) * speedNow * dt;
     }
   }
 
-  // Subject cannons fire strictly at matching subject demons within range
+  const activePath = getActivePath();
   state.towers.forEach(t => {
     t.cooldown -= dt;
     if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 5);
-
-    const foe = state.demons.find(d => canHitDemon(t.subject, d) && Math.hypot(d.x - t.x, d.y - t.y) <= t.range);
+    const inRange = state.demons.filter(d => canHitDemon(t.subject, d) && Math.hypot(d.x - t.x, d.y - t.y) <= t.range);
+    const foe = chooseTarget(t.x, t.y, inRange, t.targetMode || "first", activePath);
     if (foe) {
       t.angle = Math.atan2(foe.y - t.y, foe.x - t.x);
       if (t.cooldown <= 0) {
         t.cooldown = t.fireRate;
         t.recoil = 1;
         AudioCue.shoot();
-
-        state.projectiles.push({
-          x: t.x,
-          y: t.y,
-          target: foe,
-          speed: 430,
-          damage: t.damage,
-          level: t.level,
-          subject: t.subject,
-          color: t.primary
-        });
+        state.projectiles.push({ x: t.x, y: t.y, targetId: foe.id, speed: 440, damage: t.damage, level: t.level, subject: t.subject, color: t.primary });
       }
     }
   });
 
-  // Universal Castle Cannon fires at any demon within wide castle range
   if (state.castleCannonInstalled) {
     state.castleCannonCooldown -= dt;
-    if (state.castleCannonRecoil > 0) {
-      state.castleCannonRecoil = Math.max(0, state.castleCannonRecoil - dt * 5);
-    }
+    if (state.castleCannonRecoil > 0) state.castleCannonRecoil = Math.max(0, state.castleCannonRecoil - dt * 5);
     const castleRange = Math.min(460, 260 + (state.castleCannonLevel - 1) * 25);
-    const anyFoe = state.demons.find(
-      d => Math.hypot(d.x - CASTLE_ANCHOR.x, d.y - (CASTLE_ANCHOR.y - 25)) <= castleRange
-    );
+    const inRange = state.demons.filter(d => Math.hypot(d.x - CASTLE_ANCHOR.x, d.y - (CASTLE_ANCHOR.y - 25)) <= castleRange);
+    const anyFoe = chooseTarget(CASTLE_ANCHOR.x, CASTLE_ANCHOR.y - 25, inRange, "strongest", activePath);
     if (anyFoe) {
       state.castleCannonAngle = Math.atan2(anyFoe.y - (CASTLE_ANCHOR.y - 25), anyFoe.x - CASTLE_ANCHOR.x);
       if (state.castleCannonCooldown <= 0) {
         state.castleCannonCooldown = Math.max(0.32, 0.85 - (state.castleCannonLevel - 1) * 0.06);
         state.castleCannonRecoil = 1;
-        AudioCue.shoot();
-        state.projectiles.push({
-          x: CASTLE_ANCHOR.x,
-          y: CASTLE_ANCHOR.y - 25,
-          target: anyFoe,
-          speed: 490,
-          damage: 16 + (state.castleCannonLevel - 1) * 10,
-          level: state.castleCannonLevel,
-          subject: CASTLE_CANNON_KEY,
-          color: "#fde047"
-        });
+        state.projectiles.push({ x: CASTLE_ANCHOR.x, y: CASTLE_ANCHOR.y - 25, targetId: anyFoe.id, speed: 490, damage: 18 + (state.castleCannonLevel - 1) * 10, level: state.castleCannonLevel, subject: CASTLE_CANNON_KEY, color: "#fde047" });
       }
     }
   }
 
   for (let i = state.projectiles.length - 1; i >= 0; i--) {
     const p = state.projectiles[i];
-    if (!state.demons.includes(p.target)) {
-      state.projectiles.splice(i, 1);
-      continue;
-    }
-    const dx = p.target.x - p.x;
-    const dy = p.target.y - p.y;
+    const target = state.demons.find(d => d.id === p.targetId);
+    if (!target) { state.projectiles.splice(i, 1); continue; }
+    const dx = target.x - p.x;
+    const dy = target.y - p.y;
     const dist = Math.hypot(dx, dy);
-
     if (dist < 10) {
       AudioCue.hit();
-      damageDemon(p.target, p.damage);
-      p.target.hitFlash = 0.12;
-      spawnBurst(p.target.x, p.target.y, p.color, 7);
-
-      if (p.subject === "maths" && p.level >= 2) {
-        const splashRad = p.level >= 3 ? 76 : 56;
-        const splashDmg = Math.round(p.damage * 0.55);
-        state.demons.forEach(other => {
-          if (other !== p.target && canHitDemon("maths", other) && Math.hypot(other.x - p.target.x, other.y - p.target.y) <= splashRad) {
-            damageDemon(other, splashDmg);
-            other.hitFlash = 0.1;
-          }
-        });
-      } else if (p.subject === "grammar") {
-        p.target.slowTimer = BASE_TOWER_SPECS.grammar.slowDuration + (p.level - 1) * 0.4;
-        p.target.slowStrength = p.level >= 3 ? 0.42 : 0.62;
-        spawnPopup(p.target.x, p.target.y - 24, "SLOWED", "#86efac");
-      } else if (p.subject === "gk") {
-        const freezeDur = Math.min(1.6, 0.6 + (p.level - 1) * 0.25);
-        p.target.freezeTimer = Math.max(p.target.freezeTimer || 0, freezeDur);
-        spawnPopup(p.target.x, p.target.y - 24, `FROZEN ${freezeDur.toFixed(1)}s`, "#e9d5ff");
-      }
-
+      damageDemon(target, p.damage);
+      target.hitFlash = 0.12;
+      spawnBurst(target.x, target.y, p.color, 7);
+      if (p.subject === "grammar") target.slowTimer = 2.6;
+      if (p.subject === "gk") target.freezeTimer = Math.max(target.freezeTimer || 0, 0.6 + (p.level - 1) * 0.2);
       state.projectiles.splice(i, 1);
     } else {
       p.x += (dx / dist) * p.speed * dt;
@@ -1710,42 +1585,22 @@ function stepSimulation(dt) {
     }
   }
 
-  for (let i = state.zapArcs.length - 1; i >= 0; i--) {
-    state.zapArcs[i].life -= dt;
-    if (state.zapArcs[i].life <= 0) state.zapArcs.splice(i, 1);
-  }
-
-  for (let i = state.stormEffects.length - 1; i >= 0; i--) {
-    const ef = state.stormEffects[i];
+  state.stormEffects.forEach(ef => {
     ef.life -= dt;
-    if (ef.type === "ring") {
-      const progress = 1 - Math.max(0, ef.life / ef.maxLife);
-      ef.radius = 10 + (ef.maxRadius - 10) * progress;
-    }
-    if (ef.life <= 0) state.stormEffects.splice(i, 1);
-  }
-
-  for (let i = state.particles.length - 1; i >= 0; i--) {
-    const pt = state.particles[i];
-    pt.x += pt.vx * dt;
-    pt.y += pt.vy * dt;
-    pt.life -= dt;
-    if (pt.life <= 0) state.particles.splice(i, 1);
-  }
-
-  for (let i = state.popups.length - 1; i >= 0; i--) {
-    const pop = state.popups[i];
-    pop.y -= 24 * dt;
-    pop.life -= dt;
-    if (pop.life <= 0) state.popups.splice(i, 1);
-  }
+    if (ef.type === "ring") ef.radius += 340 * dt;
+  });
+  state.stormEffects = state.stormEffects.filter(ef => ef.life > 0);
+  state.particles.forEach(pt => { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt; });
+  state.particles = state.particles.filter(pt => pt.life > 0);
+  state.popups.forEach(pop => { pop.y -= 24 * dt; pop.life -= dt; });
+  state.popups = state.popups.filter(pop => pop.life > 0);
 
   if (state.waveActive && state.spawnQueue.length === 0 && state.demons.length === 0) {
     state.waveActive = false;
-    if (state.mode === "test90") {
-      const bonus = Math.round(state.waveTimeLeft * 3);
-      state.score += bonus;
-      spawnPopup(440, 145, `90S CLEAR! +${bonus} SPEED PTS`, "#86efac");
+    if (state.hp >= CASTLE_MAX_HP || (state.hp === CASTLE_MAX_HP && state.demons.length === 0)) {
+      const bonus = Math.round(100 * Math.pow(1.1, state.wave - 1));
+      state.gold += bonus;
+      spawnPopup(440, 150, `FLAWLESS WAVE +${bonus}g!`, "#4ade80", 15);
     }
     refreshHud(true);
     completeWaveStep();
@@ -1754,47 +1609,35 @@ function stepSimulation(dt) {
 
 function completeWaveStep() {
   const finishedWave = state.wave;
-  state.waveClearedCount++;
   const cls = Number(state.user?.classNum || 10);
-  const moralAvailable = state.questions.some(
-    q => Number(q.class) === cls && canonicalSubject(q.subject) === "moral"
-  );
-
-  if (!moralAvailable) {
-    afterWaveMoralStep(finishedWave);
-    return;
-  }
+  const wb = selectWellbeingQuestionForClass(cls);
+  if (!wb) { afterWaveStep(finishedWave); return; }
 
   openQuestionPrompt({
-    subject: "moral",
-    headerText: "⚖️ MORAL EDUCATION • 90S CHECK",
-    onSuccess: () => {
-      afterWaveMoralStep(finishedWave);
-    },
-    onFail: () => {
-      afterWaveMoralStep(finishedWave);
-    }
+    question: wb,
+    subject: "wellbeing",
+    headerText: "🌿 WELLBEING CHECK",
+    countsTowardLock: false,
+    onSuccess: () => afterWaveStep(finishedWave),
+    onFail: () => afterWaveStep(finishedWave)
   });
 }
 
-function afterWaveMoralStep(finishedWave) {
+function afterWaveStep(finishedWave) {
   if (!state.endless && finishedWave === VICTORY_WAVE) {
     concludeMatch(true);
     return;
   }
-
   state.wave = finishedWave + 1;
   const waveBtn = document.getElementById("startWaveBtn");
   waveBtn.disabled = false;
   waveBtn.textContent = `Start Wave ${state.wave}${state.wave % 3 === 0 ? " (Boss)" : ""}`;
   refreshHud(false);
-
-  if (state.mode === "test90") {
-    beginWave();
-  }
+  saveRunState();
+  if (state.mode === "test90") beginWave();
 }
 
-function setSavingSpinnerVisible(visible, titleText = "Saving Final Score...", subText = "Syncing your result with the Castle Leaderboard.") {
+function setSavingSpinnerVisible(visible, titleText = "Saving Final Score...", subText = "Syncing with Leaderboard...") {
   const modal = document.getElementById("savingModal");
   if (!modal) return;
   document.getElementById("savingTitle").textContent = titleText;
@@ -1802,26 +1645,28 @@ function setSavingSpinnerVisible(visible, titleText = "Saving Final Score...", s
   modal.classList.toggle("open", Boolean(visible));
 }
 
-async function submitScoreWithSpinner({ titleText, subText }) {
+async function submitScoreWithSpinner({ titleText, subText, existingPayload = null }) {
   if (!state.user || state.user.isDemo || state.score <= 0) {
-    return { saved: false, msg: state.user?.isDemo ? "Demo mode: scores are not saved to the leaderboard." : "No points scored yet to submit." };
+    return { saved: false, retryable: false, msg: state.user?.isDemo ? "Demo mode: scores are not saved." : "No points scored yet." };
   }
-
   state.submittingScore = true;
   setSavingSpinnerVisible(true, titleText, subText);
-
   try {
-    const saveResult = await submitScoreRemote({
+    const res = await submitScoreRemote({
       user: state.user,
       mode: state.mode,
       score: state.score,
       wave: state.wave,
-      stats: state.stats
+      stats: state.stats,
+      existingPayload
     });
-    if (saveResult.saved) {
+    if (res.saved) {
+      state.lastFailedPayload = null;
       await refreshLeaderboardUI(state.user);
+    } else if (res.retryable) {
+      state.lastFailedPayload = res.payload || null;
     }
-    return saveResult;
+    return res;
   } finally {
     state.submittingScore = false;
     setSavingSpinnerVisible(false);
@@ -1832,63 +1677,37 @@ async function concludeMatch(victory) {
   state.modalOpen = true;
   state.waveActive = false;
   clearInterval(state.questionTicker);
+  clearSavedRunState();
 
-  const bonus = victory ? 150 + state.hp : 0;
-  if (bonus > 0) {
-    state.score += bonus;
-    refreshHud(true);
-  }
+  const bonus = victory ? 150 + Math.round(state.hp / 10) : 0;
+  if (bonus > 0) { state.score += bonus; refreshHud(true); }
 
   const saveResult = await submitScoreWithSpinner({
     titleText: victory ? "Saving Victory Score..." : "Saving Final Score...",
-    subText: "Updating the Castle Leaderboard without freezing your screen."
+    subText: "Updating the Castle Leaderboard."
   });
 
   document.getElementById("endIcon").textContent = victory ? "👑" : "🛡️";
-  const titleEl = document.getElementById("endTitle");
-  const summaryEl = document.getElementById("endSummary");
-  const saveEl = document.getElementById("endSaveStatus");
+  document.getElementById("endTitle").textContent = victory ? "Castle Saved — Wave 6 Victory!" : "Castle Fallen!";
+  document.getElementById("endSummary").textContent = victory
+    ? `HP: ${state.hp} • Bonus: +${bonus} pts • Score: ${state.score}.`
+    : `Reached Wave ${state.wave} with ${state.score} points.`;
+
+  const retryBtn = document.getElementById("retrySaveBtn");
   const endlessBtn = document.getElementById("endlessBtn");
+  const saveEl = document.getElementById("endSaveStatus");
 
-  if (victory) {
-    titleEl.textContent = "Castle Saved — Wave 6 Victory!";
-    titleEl.style.color = "#fde047";
-    summaryEl.textContent =
-      `Outstanding defense! Castle HP: ${state.hp} • Victory Bonus: +${bonus} pts • Final Score: ${state.score}.`;
-    endlessBtn.style.display = "inline-block";
-  } else if (state.endless) {
-    titleEl.textContent = "Endless Run Ended — Castle Destroyed!";
-    titleEl.style.color = "#fda4af";
-    summaryEl.textContent = `You held out through Wave ${state.wave} with ${state.score} points before the castle fell.`;
-    endlessBtn.style.display = "none";
-  } else {
-    titleEl.textContent = "Castle Fallen!";
-    titleEl.style.color = "#fda4af";
-    summaryEl.textContent = `You reached Wave ${state.wave} with ${state.score} points.`;
-    endlessBtn.style.display = "none";
-  }
-
-  if (state.user.isDemo) {
-    saveEl.style.color = "#fda4af";
-    saveEl.textContent = "Demo mode: scores are not saved to the leaderboard.";
-  } else if (saveResult.saved) {
-    saveEl.style.color = "#86efac";
-    saveEl.textContent = `Score Saved! Personal Best: ${saveResult.bestScore}`;
-  } else {
-    saveEl.style.color = "#fde047";
-    saveEl.textContent = saveResult.msg || "Match complete.";
-  }
+  endlessBtn.style.display = victory ? "inline-block" : "none";
+  retryBtn.style.display = saveResult.retryable ? "inline-block" : "none";
+  saveEl.style.color = saveResult.saved ? "#86efac" : "#fde047";
+  saveEl.textContent = saveResult.saved ? `Score Saved! Best: ${saveResult.bestScore}` : (saveResult.msg || "Match complete.");
 
   document.getElementById("endModal").classList.add("open");
 }
 
-/* ============================================================================
-8. DOS-ERA / RETRO-REALISTIC CANVAS RENDERING
-   ============================================================================ */
 function renderLoop(now) {
   const dt = Math.min(0.05, (now - prevFrame) / 1000);
   prevFrame = now;
-
   if (state.user) {
     stepSimulation(dt);
     drawScene();
@@ -1899,98 +1718,33 @@ function renderLoop(now) {
 function drawScene() {
   ctx.save();
   if (state.screenShake > 0) {
-    const mag = state.screenShake * 16;
+    const mag = state.screenShake * 14;
     ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
   }
-
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  const assaultActive = getActivePath() === PATH_ASSAULT;
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  if (assaultActive) {
-    skyGrad.addColorStop(0, "#140722");
-    skyGrad.addColorStop(0.55, "#1f0e38");
-    skyGrad.addColorStop(1, "#090617");
-  } else {
-    skyGrad.addColorStop(0, "#050c1f");
-    skyGrad.addColorStop(0.55, "#0b1838");
-    skyGrad.addColorStop(1, "#060e22");
-  }
-  ctx.fillStyle = skyGrad;
+  const activePath = getActivePath();
+  ctx.fillStyle = "#07122c";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  for (let i = 0; i < 32; i++) {
-    const sx = (i * 179) % canvas.width;
-    const sy = (i * 101) % canvas.height;
-    const tw = 0.2 + 0.22 * Math.sin(state.worldTime * 2.4 + i);
-    ctx.fillStyle = `rgba(224, 242, 254, ${tw.toFixed(2)})`;
-    ctx.fillRect(sx, sy, 2, 2);
-  }
-
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.06)";
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= canvas.width; x += 44) {
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
-  }
-  for (let y = 0; y <= canvas.height; y += 45) {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
-  }
-
-  const activePath = getActivePath();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = "#060a14";
-  ctx.lineWidth = 50;
+  ctx.strokeStyle = "#1f356a";
+  ctx.lineWidth = 38;
   ctx.beginPath();
   activePath.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
   ctx.stroke();
 
-  ctx.strokeStyle = assaultActive ? "#4c287a" : "#283f78";
-  ctx.lineWidth = 36;
-  ctx.stroke();
-
-  ctx.setLineDash([12, 18]);
-  ctx.lineDashOffset = -state.worldTime * (assaultActive ? 48 : 34);
-  ctx.strokeStyle = assaultActive ? "rgba(232, 121, 249, 0.55)" : "rgba(56, 189, 248, 0.45)";
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  drawCastleRetro3D(773, 162, 58, 118);
-
   BUILD_PADS.forEach((pad, idx) => {
     const built = state.towers.find(t => t.padIndex === idx);
-    const hovered = state.hoveredPad === idx;
-
-    if (hovered) {
-      const ref = built || state.activeTowers[state.selectedSubject] || BASE_TOWER_SPECS.maths;
-      const previewRange = built ? built.range : getTowerRangeForLevel(ref, 1);
-      ctx.beginPath();
-      ctx.arc(pad.x, pad.y, previewRange, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(56, 189, 248, 0.09)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
     if (!built) {
-      const pulse = 20 + Math.sin(state.worldTime * 3.8 + idx) * 2;
-      ctx.fillStyle = "rgba(2, 6, 16, 0.65)";
       ctx.beginPath();
-      ctx.ellipse(pad.x, pad.y + 8, pulse, pulse * 0.65, 0, 0, Math.PI * 2);
+      ctx.arc(pad.x, pad.y, 19, 0, Math.PI * 2);
+      ctx.fillStyle = state.hoveredPad === idx ? "rgba(56,189,248,0.25)" : "rgba(56,189,248,0.1)";
       ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(pad.x, pad.y, pulse, 0, Math.PI * 2);
-      ctx.fillStyle = hovered ? "rgba(56, 189, 248, 0.24)" : "rgba(56, 189, 248, 0.1)";
-      ctx.fill();
-      ctx.strokeStyle = hovered ? "#fde047" : "#38bdf8";
+      ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 2;
       ctx.stroke();
-
       ctx.fillStyle = "#e2e8f0";
       ctx.font = "900 14px monospace";
       ctx.textAlign = "center";
@@ -1998,408 +1752,96 @@ function drawScene() {
     }
   });
 
-  state.towers.forEach(t => drawTowerRetro3D(t));
-  state.demons.forEach(d => drawDemonRetro3D(d));
+  // Castle
+  const ratio = Math.max(0, Math.min(1, state.hp / CASTLE_MAX_HP));
+  ctx.fillStyle = "#263c75";
+  ctx.strokeStyle = "#fbbf24";
+  ctx.lineWidth = 2.5;
+  ctx.fillRect(773, 162, 58, 118);
+  ctx.strokeRect(773, 162, 58, 118);
+  ctx.fillStyle = "#050914";
+  ctx.fillRect(767, 290, 70, 7);
+  ctx.fillStyle = ratio > 0.5 ? "#22c55e" : "#fb7185";
+  ctx.fillRect(767, 290, 70 * ratio, 7);
 
-  state.zapArcs.forEach(z => {
-    ctx.save();
-    ctx.strokeStyle = z.color;
-    ctx.lineWidth = 3;
+  state.towers.forEach(t => {
     ctx.beginPath();
-    ctx.moveTo(z.x1, z.y1);
-    const midX = (z.x1 + z.x2) / 2 + (Math.random() - 0.5) * 16;
-    const midY = (z.y1 + z.y2) / 2 + (Math.random() - 0.5) * 16;
-    ctx.lineTo(midX, midY);
-    ctx.lineTo(z.x2, z.y2);
+    ctx.arc(t.x, t.y, 20, 0, Math.PI * 2);
+    ctx.fillStyle = t.primary;
+    ctx.fill();
+    ctx.strokeStyle = "#060b18";
+    ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.restore();
+    ctx.fillStyle = "#040914";
+    ctx.font = "900 10px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`L${t.level}`, t.x, t.y + 3);
   });
 
-  state.stormEffects.forEach(ef => {
-    const alpha = Math.max(0, ef.life / ef.maxLife);
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    if (ef.type === "bolt" && ef.points?.length) {
-      const flicker = Math.random() < 0.25 ? 0.55 : 1;
-      ctx.globalAlpha = alpha * flicker;
-      ctx.shadowColor = ef.color;
-      ctx.shadowBlur = 28;
-      ctx.strokeStyle = ef.color;
-      ctx.lineWidth = 9;
-      ctx.beginPath();
-      ef.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-      ctx.stroke();
-
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      (ef.branches || []).forEach(br => {
-        ctx.beginPath();
-        br.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-        ctx.strokeStyle = ef.color;
-        ctx.lineWidth = 3;
-        ctx.stroke();
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      });
-
-      const end = ef.points[ef.points.length - 1];
-      const impact = ctx.createRadialGradient(end.x, end.y, 0, end.x, end.y, 34);
-      impact.addColorStop(0, "rgba(255, 255, 255, 0.9)");
-      impact.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = impact;
-      ctx.beginPath();
-      ctx.arc(end.x, end.y, 34, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (ef.type === "ring") {
-      ctx.strokeStyle = ef.color;
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(ef.x, ef.y, ef.radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.restore();
+  state.demons.forEach(d => {
+    const r = d.isBoss ? 21 : (d.isBrute ? 16 : 13);
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = d.hitFlash > 0 ? "#ffffff" : (d.freezeTimer > 0 ? "#7dd3fc" : d.color);
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = "#050914";
+    ctx.fillRect(d.x - 14, d.y - r - 9, 28, 4);
+    ctx.fillStyle = d.isBoss ? "#fb7185" : "#22c55e";
+    ctx.fillRect(d.x - 14, d.y - r - 9, 28 * Math.max(0, d.hp / d.maxHp), 4);
   });
 
   state.projectiles.forEach(p => {
-    ctx.save();
-    ctx.shadowColor = p.color;
-    ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
     ctx.fillStyle = p.color;
     ctx.fill();
-    ctx.strokeStyle = "#040914";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+  });
+
+  state.stormEffects.forEach(ef => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, ef.life / ef.maxLife);
+    ctx.strokeStyle = ef.color;
+    ctx.lineWidth = 4;
+    if (ef.points?.length) {
+      ctx.beginPath();
+      ef.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+      ctx.stroke();
+    }
     ctx.restore();
   });
 
   state.particles.forEach(pt => {
     ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
     ctx.fillStyle = pt.color;
-    ctx.fillRect(pt.x - pt.size * 0.7, pt.y - pt.size * 0.7, pt.size * 1.4, pt.size * 1.4);
+    ctx.fillRect(pt.x, pt.y, pt.size, pt.size);
   });
   ctx.globalAlpha = 1;
-
-  if (state.stormFlash > 0) {
-    if (state.stormFlash > 0.62) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${((state.stormFlash - 0.62) * 3.2).toFixed(2)})`;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
-    ctx.fillStyle = `rgba(232, 121, 249, ${Math.min(0.45, state.stormFlash * 0.5).toFixed(2)})`;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
 
   state.popups.forEach(pop => {
-    const maxLife = pop.maxLife || 1;
-    const age = 1 - pop.life / maxLife;
-    const scale = age < 0.15 ? 0.7 + age * 2.6 : 1.09 - Math.min(0.09, (age - 0.15) * 0.3);
-    const size = Math.round((pop.size || 13) * scale);
-    ctx.globalAlpha = Math.max(0, Math.min(1, pop.life * 1.6));
-    ctx.font = `900 ${size}px monospace`;
+    ctx.globalAlpha = Math.max(0, Math.min(1, pop.life));
+    ctx.font = `900 ${pop.size || 13}px monospace`;
     ctx.textAlign = "center";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "#040914";
-    ctx.strokeText(pop.text, pop.x, pop.y);
-    ctx.shadowColor = pop.color;
-    ctx.shadowBlur = 8;
     ctx.fillStyle = pop.color;
     ctx.fillText(pop.text, pop.x, pop.y);
-    ctx.shadowBlur = 0;
   });
   ctx.globalAlpha = 1;
   ctx.restore();
 }
 
-function drawCastleRetro3D(x, y, w, h) {
-  ctx.save();
-  const t = state.worldTime;
-  const hpRatio = Math.max(0, Math.min(1, state.hp / 100));
-
-  ctx.fillStyle = "rgba(0, 0, 0, 0.56)";
-  ctx.beginPath();
-  ctx.ellipse(x + w * 0.5, y + h + 7, w * 0.95, 14, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  const stone = (gx, gy, gw, gh) => {
-    const g = ctx.createLinearGradient(gx, gy, gx + gw, gy);
-    g.addColorStop(0, "#3d5aa3");
-    g.addColorStop(0.55, "#22356a");
-    g.addColorStop(1, "#0e1834");
-    return g;
-  };
-  const battlements = (bx, by, bw, count) => {
-    const mw = bw / (count * 2 - 1);
-    for (let i = 0; i < count; i++) {
-      ctx.fillRect(bx + i * mw * 2, by - 7, mw, 7);
-      ctx.strokeRect(bx + i * mw * 2, by - 7, mw, 7);
-    }
-  };
-  ctx.strokeStyle = "#060b18";
-  ctx.lineWidth = 1.2;
-
-  const towerW = 16;
-  [x - 10, x + w - 6].forEach((tx, i) => {
-    const ty = y - 6;
-    const th = h + 6;
-    ctx.fillStyle = stone(tx, ty, towerW, th);
-    ctx.fillRect(tx, ty, towerW, th);
-    ctx.strokeRect(tx, ty, towerW, th);
-    ctx.fillStyle = "#22356a";
-    battlements(tx, ty, towerW, 2);
-    ctx.fillStyle = i === 0 ? "#be123c" : "#7e22ce";
-    ctx.beginPath();
-    ctx.moveTo(tx - 3, ty - 7);
-    ctx.lineTo(tx + towerW / 2, ty - 30);
-    ctx.lineTo(tx + towerW + 3, ty - 7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    const glow = 0.55 + 0.45 * Math.sin(t * 3 + i * 1.7);
-    ctx.fillStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
-    ctx.fillRect(tx + 5, ty + 16, 6, 9);
-    ctx.fillRect(tx + 5, ty + 52, 6, 9);
-  });
-
-  ctx.fillStyle = stone(x, y, w, h);
-  ctx.strokeStyle = state.hoveredCastle ? "#ffffff" : "#fbbf24";
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 4);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.strokeStyle = "#060b18";
-  ctx.lineWidth = 1.2;
-  ctx.fillStyle = "#2d4585";
-  battlements(x + 2, y, w - 4, 4);
-
-  const glow = 0.65 + 0.35 * Math.sin(t * 3.8);
-  ctx.fillStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
-  [x + 13, x + w - 23].forEach(wx => {
-    ctx.beginPath();
-    ctx.moveTo(wx, y + 34);
-    ctx.lineTo(wx, y + 24);
-    ctx.arc(wx + 5, y + 24, 5, Math.PI, 0);
-    ctx.lineTo(wx + 10, y + 34);
-    ctx.closePath();
-    ctx.fill();
-  });
-
-  const gx = x + w / 2 - 12;
-  const gy = y + h - 34;
-  ctx.fillStyle = "#050913";
-  ctx.beginPath();
-  ctx.moveTo(gx, y + h);
-  ctx.lineTo(gx, gy + 12);
-  ctx.arc(gx + 12, gy + 12, 12, Math.PI, 0);
-  ctx.lineTo(gx + 24, y + h);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = "#fbbf24";
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  if (hpRatio < 0.7) {
-    ctx.strokeStyle = "rgba(2, 6, 16, 0.85)";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(x + 8, y + 44); ctx.lineTo(x + 16, y + 56); ctx.lineTo(x + 12, y + 68);
-    if (hpRatio < 0.4) {
-      ctx.moveTo(x + w - 8, y + 40); ctx.lineTo(x + w - 18, y + 52); ctx.lineTo(x + w - 12, y + 62);
-    }
-    ctx.stroke();
-  }
-
-  // Mounted Castle Cannon on top of the keep
-  const cx = CASTLE_ANCHOR.x;
-  const cy = CASTLE_ANCHOR.y - 25;
-  const recoil = (state.castleCannonRecoil || 0) * 4;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(state.castleCannonAngle);
-  ctx.translate(-recoil, 0);
-  ctx.fillStyle = "#fde047";
-  ctx.fillRect(3, -5, 18, 10);
-  ctx.strokeStyle = "#060b18";
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(3, -5, 18, 10);
-  ctx.restore();
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, state.castleCannonInstalled ? 12 : 9, 0, Math.PI * 2);
-  ctx.fillStyle = state.castleCannonInstalled ? "#fbbf24" : "rgba(251, 191, 36, 0.25)";
-  ctx.fill();
-  ctx.strokeStyle = "#fde047";
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  if (state.castleCannonInstalled) {
-    ctx.fillStyle = "#040914";
-    ctx.font = "900 9px monospace";
-    ctx.textAlign = "center";
-    ctx.fillText(`C${state.castleCannonLevel}`, cx, cy + 3);
-  }
-
-  // Castle HP bar
-  const barW = w + 12;
-  ctx.fillStyle = "#050914";
-  ctx.fillRect(x - 6, y + h + 12, barW, 6);
-  ctx.fillStyle = hpRatio > 0.5 ? "#22c55e" : (hpRatio > 0.25 ? "#fbbf24" : "#fb7185");
-  ctx.fillRect(x - 6, y + h + 12, barW * hpRatio, 6);
-  ctx.strokeStyle = "rgba(251, 191, 36, 0.6)";
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x - 6, y + h + 12, barW, 6);
-
-  ctx.fillStyle = "#fde047";
-  ctx.font = "900 9px monospace";
-  ctx.textAlign = "center";
-  ctx.fillText("CASTLE", x + w * 0.5, y + 52);
-  ctx.restore();
-}
-
-function drawTowerRetro3D(t) {
-  ctx.save();
-  const recoilOffset = (t.recoil || 0) * 4.5;
-
-  if (t.level >= 4) {
-    ctx.beginPath();
-    ctx.arc(t.x, t.y, 24 + Math.sin(state.worldTime * 5) * 2, 0, Math.PI * 2);
-    ctx.strokeStyle = "#fde047";
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
-  ctx.beginPath();
-  ctx.ellipse(t.x + 3, t.y + 16, 21, 9, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  const baseGrad = ctx.createLinearGradient(t.x - 19, t.y - 19, t.x + 19, t.y + 19);
-  baseGrad.addColorStop(0, "#2d437a");
-  baseGrad.addColorStop(1, "#090f21");
-  ctx.beginPath();
-  ctx.arc(t.x, t.y, 20, 0, Math.PI * 2);
-  ctx.fillStyle = baseGrad;
-  ctx.fill();
-  ctx.strokeStyle = t.level >= 4 ? "#fde047" : t.primary;
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  ctx.save();
-  ctx.translate(t.x, t.y);
-  ctx.rotate(t.angle);
-  ctx.translate(-recoilOffset, 0);
-
-  ctx.fillStyle = t.accent;
-  ctx.fillRect(4, -5, 17, 10);
-  ctx.strokeStyle = "#060b18";
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(4, -5, 17, 10);
-  ctx.restore();
-
-  ctx.beginPath();
-  ctx.arc(t.x - 1, t.y - 1, 11.5, 0, Math.PI * 2);
-  ctx.fillStyle = t.primary;
-  ctx.fill();
-  ctx.strokeStyle = "#060b18";
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = "#040914";
-  ctx.font = "900 10px monospace";
-  ctx.textAlign = "center";
-  ctx.fillText(`L${t.level}`, t.x - 1, t.y + 2.5);
-  ctx.restore();
-}
-
-function drawEnemyBars(d, cx, topY) {
-  const barW = d.isBoss ? 42 : (d.isBrute ? 32 : 26);
-  const barX = cx - barW / 2;
-  const isFrozen = (d.freezeTimer || 0) > 0;
-  let barY = topY - 8;
-
-  ctx.fillStyle = "#050914";
-  ctx.fillRect(barX - 1, barY - 1, barW + 2, 6);
-  ctx.fillStyle = isFrozen ? "#38bdf8" : (d.isBoss ? "#fb7185" : "#22c55e");
-  ctx.fillRect(barX, barY, barW * Math.max(0, d.hp / d.maxHp), 4);
-
-  if (d.maxShield > 0 && d.shield > 0) {
-    barY -= 6;
-    ctx.fillStyle = "#050914";
-    ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
-    ctx.fillStyle = "#93c5fd";
-    ctx.fillRect(barX, barY, barW * Math.max(0, d.shield / d.maxShield), 3);
-  }
-}
-
-function drawDemonRetro3D(d) {
-  const isFrozen = (d.freezeTimer || 0) > 0;
-  const bob = isFrozen ? 0 : Math.sin(state.worldTime * 8.5 + d.x * 0.04) * 2.5;
-  const radius = d.isBoss ? 21 : (d.isBrute ? 16 : (d.isScout ? 11 : 13));
-  const lift = d.isFlyer ? 16 : 0;
-  const cx = d.x;
-  const cy = d.y + bob - lift;
-
-  ctx.save();
-  ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-  ctx.beginPath();
-  ctx.ellipse(d.x, d.y + radius + 3, radius * 0.9, radius * 0.36, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = d.hitFlash > 0 ? "#ffffff" : (isFrozen ? "#7dd3fc" : (d.color || "#fb923c"));
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  if (d.isBrute) {
-    ctx.roundRect(cx - radius, cy - radius, radius * 2, radius * 2, 5);
-  } else {
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  }
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = "#090d16";
-  ctx.fillRect(cx - 5, cy - 3, 3, 3);
-  ctx.fillRect(cx + 2, cy - 3, 3, 3);
-
-  ctx.fillStyle = "#f8fafc";
-  ctx.font = "900 8px monospace";
-  ctx.textAlign = "center";
-  ctx.fillText(String(d.subject || "").toUpperCase().slice(0, 5), cx, cy + 8);
-
-  drawEnemyBars(d, cx, cy - radius - 4);
-  ctx.restore();
-}
-
-/* ============================================================================
-9. FLYING HUD COUNTERS & MASTER TRACKER
-   ============================================================================ */
 function triggerFlyBadge(chipId, delta, suffix = "") {
   const chip = document.getElementById(chipId);
   if (!chip || !delta) return;
-
-  const isPos = delta > 0;
   const el = document.createElement("span");
-  el.className = `fly-delta ${isPos ? "pos" : "neg"}`;
-  el.textContent = `${isPos ? "+" : ""}${delta}${suffix}`;
+  el.className = `fly-delta ${delta > 0 ? "pos" : "neg"}`;
+  el.textContent = `${delta > 0 ? "+" : ""}${delta}${suffix}`;
   chip.appendChild(el);
-
-  chip.classList.remove("pulse-up", "pulse-down");
-  void chip.offsetWidth;
-  chip.classList.add(isPos ? "pulse-up" : "pulse-down");
-
-  setTimeout(() => {
-    el.remove();
-    chip.classList.remove("pulse-up", "pulse-down");
-  }, 1050);
+  setTimeout(() => el.remove(), 1050);
 }
 
-function refreshHud(animateDeltas = true) {
+function refreshHud(animate = true) {
   const dGold = state.gold - lastHudValues.gold;
   const dMana = state.mana - lastHudValues.mana;
   const dScore = state.score - lastHudValues.score;
@@ -2407,52 +1849,53 @@ function refreshHud(animateDeltas = true) {
   document.getElementById("hudHp").textContent = state.hp;
   document.getElementById("hudGold").textContent = state.gold;
   document.getElementById("hudMana").textContent = state.mana;
-  document.getElementById("hudWave").textContent = state.endless
-    ? `${state.wave} (∞)`
-    : `${Math.min(state.wave, VICTORY_WAVE)}/${VICTORY_WAVE}`;
+  document.getElementById("hudWave").textContent = state.endless ? `${state.wave} (∞)` : `${Math.min(state.wave, VICTORY_WAVE)}/${VICTORY_WAVE}`;
   document.getElementById("hudScore").textContent = state.score;
-
-  const timerEl = document.getElementById("hudTimer");
-  timerEl.textContent = `${state.waveTimeLeft.toFixed(1)}s`;
-  timerEl.style.color = state.waveTimeLeft <= 20 ? "#fb7185" : "#86efac";
-
+  document.getElementById("hudTimer").textContent = `${state.waveTimeLeft.toFixed(1)}s`;
   document.getElementById("hudTierBadge").textContent = tierLabel(computeTier());
-  document.getElementById("stormBtn").disabled = state.mana < STORM_MANA_COST;
-  document.getElementById("repairHpBtn").disabled = state.gold < REPAIR_GOLD_COST;
-  document.getElementById("castleBurstBtn").disabled = state.gold < CASTLE_BURST_GOLD_COST;
-  document.getElementById("buyManaBtn").disabled = state.gold < MANA_GOLD_COST || state.mana >= MANA_CAP;
 
-  if (animateDeltas) {
-    if (dGold !== 0) triggerFlyBadge("goldChip", dGold, "g");
-    if (dMana !== 0) triggerFlyBadge("manaChip", dMana, "m");
-    if (dScore !== 0) triggerFlyBadge("scoreChip", dScore, " pts");
+  document.getElementById("stormBtn").disabled = state.mana < STORM_SHAKTI_COST;
+  document.getElementById("repair100Btn").disabled = state.gold < 100 || state.hp >= CASTLE_MAX_HP;
+  document.getElementById("repair200Btn").disabled = state.gold < 200 || state.hp >= CASTLE_MAX_HP;
+  document.getElementById("repair500Btn").disabled = state.gold < 500 || state.hp >= CASTLE_MAX_HP;
+  document.getElementById("buyManaBtn").disabled = state.gold < SHAKTI_REFILL_COST || state.mana >= SHAKTI_CAP;
+
+  const burstBtn = document.getElementById("castleBurstBtn");
+  burstBtn.disabled = state.tandavCharges === 0 && state.gold < TANDAV_RELOAD_COST;
+  burstBtn.textContent = state.tandavCharges > 0
+    ? `Shiv-Tandav (${state.tandavCharges}/4)`
+    : "Shiv-Tandav (1000g)";
+
+  const bonusBtn = document.getElementById("bonusQuizBtn");
+  bonusBtn.disabled = state.bonusQuestions.length === 0;
+
+  if (animate) {
+    if (dGold) triggerFlyBadge("goldChip", dGold, "g");
+    if (dMana) triggerFlyBadge("manaChip", dMana, "s");
+    if (dScore) triggerFlyBadge("scoreChip", dScore, " pts");
   }
-
-  lastHudValues = {
-    gold: state.gold,
-    mana: state.mana,
-    score: state.score
-  };
+  lastHudValues = { gold: state.gold, mana: state.mana, score: state.score };
 }
 
 function refreshMastery() {
-  const uniqueKeys = Array.from(new Set(Object.keys(state.activeTowers).concat("moral")));
-  document.getElementById("masteryList").innerHTML = uniqueKeys
+  const keys = Array.from(new Set(Object.keys(state.activeTowers).concat("wellbeing")));
+  document.getElementById("masteryList").innerHTML = keys
     .filter(k => state.stats[k])
     .map(k => {
-      const label = k === "moral"
-        ? "Moral Education"
-        : (state.activeTowers[k]?.label || k.toUpperCase());
+      const label = k === "wellbeing" ? "Wellbeing" : (state.activeTowers[k]?.label || k.toUpperCase());
       return `<div class="mastery-row"><span>${label}</span><strong>${state.stats[k].right} / ${state.stats[k].asked}</strong></div>`;
-    })
-    .join("");
+    }).join("");
 }
 
 /* ============================================================================
-10. EVENT WIRING
+   8. EVENTS
    ============================================================================ */
 document.addEventListener("DOMContentLoaded", async () => {
   await loadQuestionBank(false);
+
+  document.getElementById("dismissRotateTip")?.addEventListener("click", () => {
+    document.getElementById("rotateTip")?.classList.add("dismissed");
+  });
 
   document.getElementById("studentIdInput").addEventListener("input", e => {
     e.target.value = e.target.value.replace(/\D/g, "");
@@ -2477,12 +1920,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("verifyEnterBtn").addEventListener("click", handleVerifyLogin);
   document.getElementById("demoEnterBtn").addEventListener("click", handleDemoLogin);
 
+  document.getElementById("muteToggleBtn").addEventListener("click", () => {
+    const isMuted = AudioCue.toggleMute();
+    document.getElementById("muteToggleBtn").textContent = isMuted ? "🔇" : "🔊";
+  });
+
+  document.getElementById("resetRunBtn").addEventListener("click", () => resetMatch(false));
+
   document.getElementById("liveLangSelect").addEventListener("change", e => {
     state.lang = e.target.value;
     if (state.currentChallenge) renderPromptBody();
+    saveRunState();
   });
 
   document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && document.getElementById("latest50Modal").classList.contains("open")) {
+      document.getElementById("latest50Modal").classList.remove("open");
+    }
     if (!state.user || state.modalOpen || state.submittingScore) return;
     const keys = Object.values(state.activeTowers);
     const idx = Number(e.key) - 1;
@@ -2503,10 +1957,24 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   canvas.addEventListener("click", handleBoardClick);
+  canvas.addEventListener("contextmenu", evt => {
+    evt.preventDefault();
+    if (state.modalOpen || state.submittingScore) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = (evt.clientX - rect.left) * (canvas.width / rect.width);
+    const py = (evt.clientY - rect.top) * (canvas.height / rect.height);
+    const hitR = padHitRadius();
+    const idx = BUILD_PADS.findIndex(p => Math.hypot(px - p.x, py - p.y) <= hitR);
+    if (idx >= 0) resellTowerAtPad(idx);
+  });
+
   document.getElementById("startWaveBtn").addEventListener("click", beginWave);
-  document.getElementById("castleBurstBtn").addEventListener("click", triggerCastleScreenBurst);
-  document.getElementById("repairHpBtn").addEventListener("click", handleRepairCastleHp);
-  document.getElementById("buyManaBtn").addEventListener("click", handleBuyMana);
+  document.getElementById("bonusQuizBtn").addEventListener("click", handleBonusQuiz);
+  document.getElementById("castleBurstBtn").addEventListener("click", handleTandavReloadOrFire);
+  document.getElementById("repair100Btn").addEventListener("click", () => handleRepairTier(100));
+  document.getElementById("repair200Btn").addEventListener("click", () => handleRepairTier(200));
+  document.getElementById("repair500Btn").addEventListener("click", () => handleRepairTier(500));
+  document.getElementById("buyManaBtn").addEventListener("click", handleRefillShakti);
   document.getElementById("stormBtn").addEventListener("click", triggerUltimateStorm);
   document.getElementById("continueQuestionBtn").addEventListener("click", finishQuestionModal);
 
@@ -2531,6 +1999,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderPromptBody();
   });
 
+  document.getElementById("retrySaveBtn").addEventListener("click", async () => {
+    const res = await submitScoreWithSpinner({
+      titleText: "Retrying Score Save...",
+      subText: "Resending your match result to the leaderboard.",
+      existingPayload: state.lastFailedPayload
+    });
+    const saveEl = document.getElementById("endSaveStatus");
+    if (res.saved) {
+      document.getElementById("retrySaveBtn").style.display = "none";
+      saveEl.style.color = "#86efac";
+      saveEl.textContent = `Score Saved! Best: ${res.bestScore}`;
+    } else {
+      saveEl.textContent = res.msg || "Retry failed. Try again.";
+    }
+  });
+
   document.getElementById("endlessBtn").addEventListener("click", () => {
     document.getElementById("endModal").classList.remove("open");
     resetMatch(true);
@@ -2544,7 +2028,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("exitArenaBtn").addEventListener("click", async () => {
     clearInterval(state.questionTicker);
     state.modalOpen = false;
+    state.pausedForModal = false;
     document.getElementById("questionModal").classList.remove("open");
+    saveRunState();
 
     await submitScoreWithSpinner({
       titleText: "Saving Score Before Exit...",
@@ -2555,4 +2041,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("arenaScreen").style.display = "none";
     document.getElementById("entryScreen").style.display = "flex";
   });
+
+  setInterval(() => {
+    if (!state.user) return;
+    Object.keys(state.subjectLocks).forEach(k => {
+      if (getLockRemainingSec(k) <= 0) delete state.subjectLocks[k];
+    });
+    renderTowerPicker();
+  }, 1000);
 });
