@@ -1,11 +1,27 @@
 /* ============================================================================
    BRAIN DEFENDER — LEADERBOARD.JS
-   Handles Student ID verification, lockout cooldown, score submission,
-   and Top-10 + Latest-50 leaderboard rendering.
+   Handles Student ID verification, score submission with retry metadata,
+   and XSS-safe Top-10 + Latest-50 leaderboard rendering.
    ============================================================================ */
 
 export const BACKEND_URL =
   "https://script.google.com/macros/s/AKfycbxJ3rbuFzYgVzMjSanjrIJY2Vh8Vw2uVQUIu1tKvMz0mE_W3KoBi_6QwEcWWE2C89OwhA/exec";
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function makeRunId(user, mode) {
+  const pen = String(user?.pen || "anon");
+  const stamp = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${pen}-${mode || "siege"}-${stamp}-${rand}`;
+}
 
 export function maskId(val) {
   const s = String(val || "");
@@ -19,20 +35,21 @@ export async function verifyStudentIdRemote(digits) {
   return res.json();
 }
 
-export async function submitScoreRemote({ user, mode, score, wave, stats }) {
+export async function submitScoreRemote({ user, mode, score, wave, stats, runId, existingPayload }) {
   if (!user || user.isDemo) {
-    return { saved: false, msg: "Demo mode: scores are never saved to the leaderboard." };
+    return { saved: false, retryable: false, msg: "Demo mode: scores are never saved to the leaderboard." };
   }
 
   const finalScore = Math.max(0, Number(score) || 0);
   if (finalScore <= 0) {
-    return { saved: false, msg: "No points scored yet to submit." };
+    return { saved: false, retryable: false, msg: "No points scored yet to submit." };
   }
 
   const rightTotal = Object.values(stats || {}).reduce((acc, s) => acc + (s?.right || 0), 0);
   const askedTotal = Object.values(stats || {}).reduce((acc, s) => acc + (s?.asked || 0), 0);
 
-  const payload = {
+  const payload = existingPayload || {
+    runId: runId || makeRunId(user, mode),
     pen: user.pen,
     maskedPen: maskId(user.pen),
     name: user.name,
@@ -54,9 +71,27 @@ export async function submitScoreRemote({ user, mode, score, wave, stats }) {
       body: JSON.stringify({ action: "submitScore", payload })
     });
     const out = await res.json();
-    return { saved: Boolean(out.ok), bestScore: out.bestScore || finalScore };
+    if (out?.ok) {
+      return {
+        saved: true,
+        retryable: false,
+        bestScore: out.bestScore || finalScore,
+        payload
+      };
+    }
+    return {
+      saved: false,
+      retryable: true,
+      msg: out?.message || "Could not sync score right now.",
+      payload
+    };
   } catch (_) {
-    return { saved: false, msg: "Could not sync score right now." };
+    return {
+      saved: false,
+      retryable: true,
+      msg: "Could not sync score right now. Use Retry Save.",
+      payload
+    };
   }
 }
 
@@ -115,12 +150,12 @@ export function renderLatest50List(rows, currentUser) {
     li.className = `board-row${isSelf ? " me" : ""}`;
     li.innerHTML = `
       <div>
-        <strong>#${idx + 1} ${entry.name || "Defender"}</strong>
+        <strong>#${idx + 1} ${escapeHtml(entry.name || "Defender")}</strong>
         <div style="font-size:0.72rem; color:var(--muted);">
-          Class ${entry.classNum || "-"} • ${entry.school || "Defender"} • Wave ${entry.wave || 1} • ${formatEntryTime(entry)}
+          Class ${escapeHtml(entry.classNum || "-")} • ${escapeHtml(entry.school || "Defender")} • Wave ${escapeHtml(entry.wave || 1)} • ${escapeHtml(formatEntryTime(entry))}
         </div>
       </div>
-      <strong style="color:var(--gold); font-size:0.95rem;">${entry.score ?? 0}</strong>
+      <strong style="color:var(--gold); font-size:0.95rem;">${escapeHtml(entry.score ?? 0)}</strong>
     `;
     list.appendChild(li);
   });
@@ -131,33 +166,37 @@ export async function refreshLeaderboardUI(currentUser) {
   try {
     const res = await fetch(`${BACKEND_URL}?action=getLeaderboard`, { redirect: "follow" });
     const out = await res.json();
-    const rows = (out.ok && Array.isArray(out.leaderboard)) ? out.leaderboard : [];
-    const latestSource = Array.isArray(out.latest) && out.latest.length > 0 ? out.latest : rows;
+    const rows = (out?.ok && Array.isArray(out.leaderboard)) ? out.leaderboard : [];
+    const latestSource = Array.isArray(out?.latest) && out.latest.length > 0 ? out.latest : rows;
 
-    list.innerHTML = "";
-    if (!rows.length) {
-      list.innerHTML = `<li class="board-row"><span>No leaderboard entries yet.</span></li>`;
-    } else {
-      rows.slice(0, 10).forEach((entry, idx) => {
-        const isSelf = currentUser && !currentUser.isDemo && String(entry.pen) === String(currentUser.pen);
-        const li = document.createElement("li");
-        li.className = `board-row${isSelf ? " me" : ""}`;
-        li.innerHTML = `
-          <div>
-            <strong>#${idx + 1} ${entry.name}</strong>
-            <div style="font-size:0.72rem; color:var(--muted);">
-              Class ${entry.classNum || "-"} • ${entry.school || "Defender"} • Wave ${entry.wave}
+    if (list) {
+      list.innerHTML = "";
+      if (!rows.length) {
+        list.innerHTML = `<li class="board-row"><span>No leaderboard entries yet.</span></li>`;
+      } else {
+        rows.slice(0, 10).forEach((entry, idx) => {
+          const isSelf = currentUser && !currentUser.isDemo && String(entry.pen) === String(currentUser.pen);
+          const li = document.createElement("li");
+          li.className = `board-row${isSelf ? " me" : ""}`;
+          li.innerHTML = `
+            <div>
+              <strong>#${idx + 1} ${escapeHtml(entry.name || "Defender")}</strong>
+              <div style="font-size:0.72rem; color:var(--muted);">
+                Class ${escapeHtml(entry.classNum || "-")} • ${escapeHtml(entry.school || "Defender")} • Wave ${escapeHtml(entry.wave || 1)}
+              </div>
             </div>
-          </div>
-          <strong style="color:var(--gold); font-size:0.95rem;">${entry.score}</strong>
-        `;
-        list.appendChild(li);
-      });
+            <strong style="color:var(--gold); font-size:0.95rem;">${escapeHtml(entry.score ?? 0)}</strong>
+          `;
+          list.appendChild(li);
+        });
+      }
     }
 
     renderLatest50List(latestSource, currentUser);
   } catch (_) {
-    list.innerHTML = `<li class="board-row"><span>Leaderboard temporarily offline.</span></li>`;
+    if (list) {
+      list.innerHTML = `<li class="board-row"><span>Leaderboard temporarily offline.</span></li>`;
+    }
     renderLatest50List([], currentUser);
   }
 }
