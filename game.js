@@ -1,7 +1,8 @@
 /* ============================================================================
    BRAIN DEFENDER — GAME.JS
-   Core simulation, economy, Wellbeing gate, Shiv-Tandav, 60s subject lock,
-   targeting modes, bonus DOT/ELC quizzes, audio unlock, and save/restore.
+   Retro-3D canvas visuals, Wellbeing gate, Shiv-Tandav, 60s subject lock,
+   4-mode targeting, touch-friendly resale, bonus DOT/ELC quizzes,
+   3-card bilingual tutorial, audio unlock, and localStorage save/restore.
    ============================================================================ */
 
 import {
@@ -43,6 +44,24 @@ const TARGET_LABELS = {
   weakest: "Weakest",
   closest: "Closest"
 };
+
+const TUTORIAL_SLIDES = [
+  {
+    title: "1 / 3 • Build & Match Subjects",
+    en: "Pick a subject tile, tap one of the 8 pads, and answer the quiz to deploy. Each cannon only attacks matching subject demons (Lv. 3 max in main game, Lv. 9 in Endless). Use Target to cycle First, Strongest, Weakest, or Closest.",
+    hi: "विषय कार्ड चुनें, 8 पैड में से किसी एक पर टैप करें और तोप लगाने के लिए प्रश्न हल करें। हर तोप केवल उसी विषय के राक्षसों पर वार करती है (मुख्य खेल में Lv. 3, एंडलेस में Lv. 9)।"
+  },
+  {
+    title: "2 / 3 • 60s Locks, Bonus Gold & Resale",
+    en: "Missing a pad quiz locks that subject for 60s and blocks resale while locked. Need Gold? Tap Bonus (+10g) for unlimited DOT/ELC questions with 0g penalty. Sell unlocked cannons via Sell Pad, Right-Click, or Shift+Click for Spend − 10g.",
+    hi: "गलत उत्तर पर उस विषय पर 60s लॉक लगता है और लॉक के दौरान बिक्री बंद रहती है। Bonus (+10g) से DOT/ELC के असीमित प्रश्न (0g नुकसान) करें। अनलॉक तोप बेचने पर खर्च − 10g मिलता है।"
+  },
+  {
+    title: "3 / 3 • Wellbeing Gate & Shiv-Tandav",
+    en: "Repair the castle with +100 / +200 / +500 HP tiers and refill Shakti to 100. Ultimate Storm opens the Wellbeing gate (5s freeze + 20% power cut; miss costs −40 Shakti). Reload Shiv-Tandav (1000g) for 4 bursts of 50% max HP—even on bosses.",
+    hi: "+100 / +200 / +500 HP से मरम्मत करें और शक्ति 100 रखें। Wellbeing गेट से 5s फ़्रीज़ व 20% शक्ति कटौती (चूकने पर −40 शक्ति)। Shiv-Tandav (1000g) से बॉस पर भी 50% अधिकतम HP के 4 प्रहार करें।"
+  }
+];
 
 const BASE_TOWER_SPECS = {
   maths: {
@@ -162,7 +181,10 @@ const state = {
   repoSyncLabel: "Bank: Syncing...",
 
   activeTowers: {},
-  subjectLocks: {}, // { [subjectKey]: expiresAtMs }
+  subjectLocks: {},
+  targetModeIndex: 0,
+  tutorialIndex: 0,
+  tutorialSeen: false,
 
   castleCannonInstalled: false,
   castleCannonLevel: 1,
@@ -184,6 +206,7 @@ const state = {
   lastFailedPayload: null,
 
   selectedSubject: "",
+  selectedPad: -1,
   hoveredPad: -1,
   hoveredCastle: false,
   towers: [],
@@ -286,6 +309,8 @@ function saveRunState() {
       mode: state.mode,
       lang: state.lang,
       endless: state.endless,
+      tutorialSeen: state.tutorialSeen,
+      targetModeIndex: state.targetModeIndex,
       hp: state.hp,
       gold: state.gold,
       mana: state.mana,
@@ -328,8 +353,7 @@ function loadSavedRunState(user) {
     const raw = localStorage.getItem(`brain_defender_v1_${Number(user.classNum || 10)}_${user.pen}`);
     if (!raw) return null;
     const snap = JSON.parse(raw);
-    if (!snap || typeof snap !== "object") return null;
-    return snap;
+    return snap && typeof snap === "object" ? snap : null;
   } catch (_) {
     return null;
   }
@@ -489,7 +513,40 @@ function tierLabel(t) {
 }
 
 /* ============================================================================
-   3. QUESTION BANK & SELECTION
+   3. TUTORIAL MODAL (3-CARD BILINGUAL, PAUSED WHILE OPEN)
+   ============================================================================ */
+function renderTutorialModal() {
+  const slide = TUTORIAL_SLIDES[state.tutorialIndex] || TUTORIAL_SLIDES[0];
+  document.getElementById("tutorialTitle").textContent = slide.title;
+  document.getElementById("tutorialEn").textContent = slide.en;
+  document.getElementById("tutorialHi").textContent = slide.hi;
+
+  const dots = document.getElementById("tutorialDots");
+  dots.innerHTML = TUTORIAL_SLIDES
+    .map((_, i) => `<span class="tutorial-dot${i === state.tutorialIndex ? " active" : ""}"></span>`)
+    .join("");
+
+  document.getElementById("tutorialPrevBtn").disabled = state.tutorialIndex === 0;
+  document.getElementById("tutorialNextBtn").textContent =
+    state.tutorialIndex === TUTORIAL_SLIDES.length - 1 ? "Done" : "Next";
+}
+
+function openTutorialModal(startIndex = 0) {
+  state.tutorialIndex = Math.max(0, Math.min(TUTORIAL_SLIDES.length - 1, startIndex));
+  state.modalOpen = true;
+  renderTutorialModal();
+  document.getElementById("tutorialModal").classList.add("open");
+}
+
+function closeTutorialModal() {
+  document.getElementById("tutorialModal").classList.remove("open");
+  state.modalOpen = false;
+  state.tutorialSeen = true;
+  saveRunState();
+}
+
+/* ============================================================================
+   4. QUESTION BANK & SELECTION
    ============================================================================ */
 function updateRepoBadge() {
   const badge = document.getElementById("hudRepoBadge");
@@ -590,7 +647,7 @@ function prepareShuffledQuestion(raw) {
 }
 
 /* ============================================================================
-   4. TOWER DECK & PICKER
+   5. TOWER DECK & PICKER
    ============================================================================ */
 function buildClassTowerDeck(classNum) {
   const cls = Number(classNum) || 10;
@@ -652,9 +709,7 @@ function renderTowerPicker() {
     const sel = t.key === state.selectedSubject ? "selected" : "";
     const lockedCls = lockSec > 0 ? "locked" : "";
     const boostCls = t.hasRepoBoost ? "boosted" : "";
-    const countLabel = lockSec > 0
-      ? `🔒 ${lockSec}s lock`
-      : `${deployed} deployed • ${openPads} free`;
+    const countLabel = lockSec > 0 ? `🔒 ${lockSec}s lock` : `${deployed} deployed • ${openPads} free`;
 
     return `
       <button type="button" class="tower-card ${sel} ${boostCls} ${lockedCls}" data-subject="${t.key}">
@@ -697,7 +752,7 @@ function renderTowerPicker() {
 }
 
 /* ============================================================================
-   5. AUTH, REPAIRS, SHAKTI, SHIV-TANDAV, BONUS QUIZ & RESALE
+   6. AUTH, REPAIRS, SHAKTI, SHIV-TANDAV, BONUS QUIZ & RESALE
    ============================================================================ */
 function showEntryMessage(msg, isError = false) {
   const el = document.getElementById("entryNotice");
@@ -796,19 +851,25 @@ function enterArena() {
 
   refreshLeaderboardUI(state.user);
   requestAnimationFrame(renderLoop);
+
+  if (!state.tutorialSeen) {
+    openTutorialModal(0);
+  }
 }
 
 function restoreFromSave(snap) {
   state.mode = snap.mode || state.mode;
   state.lang = snap.lang || state.lang;
   state.endless = Boolean(snap.endless);
+  state.tutorialSeen = Boolean(snap.tutorialSeen);
+  state.targetModeIndex = Number(snap.targetModeIndex || 0) % TARGET_MODES.length;
   state.hp = Math.min(CASTLE_MAX_HP, Number(snap.hp ?? CASTLE_MAX_HP));
   state.gold = Number(snap.gold ?? STARTING_GOLD);
   state.mana = Math.min(SHAKTI_CAP, Number(snap.mana ?? STARTING_SHAKTI));
   state.wave = Number(snap.wave ?? 1);
   state.score = Number(snap.score ?? 0);
   state.waveTimeLeft = Number(snap.waveTimeLeft ?? WAVE_CLOCK_SECONDS);
-  state.waveActive = false; // Always restore to paused pre-wave/pre-quiz state
+  state.waveActive = false;
   state.selectedSubject = snap.selectedSubject || state.selectedSubject;
   state.castleCannonInstalled = Boolean(snap.castleCannonInstalled);
   state.castleCannonLevel = Number(snap.castleCannonLevel || 1);
@@ -828,6 +889,7 @@ function restoreFromSave(snap) {
   const waveBtn = document.getElementById("startWaveBtn");
   waveBtn.disabled = false;
   waveBtn.textContent = `Start Wave ${state.wave}${state.wave % 3 === 0 ? " (Boss)" : ""}`;
+  updateTargetModeButton();
   renderTowerPicker();
   refreshHud(false);
   refreshMastery();
@@ -848,6 +910,7 @@ function resetMatch(startEndless) {
     state.castleCannonRecoil = 0;
     state.tandavCharges = 0;
     state.subjectLocks = {};
+    state.selectedPad = -1;
     state.wrongStreak = 0;
     state.tierOffset = 0;
     state.stats = { wellbeing: { right: 0, asked: 0 } };
@@ -886,25 +949,36 @@ function resetMatch(startEndless) {
   waveBtn.disabled = false;
   waveBtn.textContent = `Start Wave ${state.wave}${state.wave % 3 === 0 ? " (Boss)" : ""}`;
 
+  updateTargetModeButton();
   renderTowerPicker();
   refreshHud(false);
   refreshMastery();
   saveRunState();
 
-  if (state.mode === "test90") beginWave();
+  if (state.mode === "test90" && state.tutorialSeen) beginWave();
+}
+
+function cycleTargetMode() {
+  AudioCue.unlock();
+  state.targetModeIndex = (state.targetModeIndex + 1) % TARGET_MODES.length;
+  const mode = TARGET_MODES[state.targetModeIndex];
+  state.towers.forEach(t => { t.targetMode = mode; });
+  updateTargetModeButton();
+  spawnPopup(440, 175, `TARGET: ${TARGET_LABELS[mode].toUpperCase()}`, "#38bdf8");
+  saveRunState();
+}
+
+function updateTargetModeButton() {
+  const mode = TARGET_MODES[state.targetModeIndex] || "first";
+  const btn = document.getElementById("targetModeBtn");
+  if (btn) btn.textContent = `🎯 Target: ${TARGET_LABELS[mode]}`;
 }
 
 function handleRepairTier(amount) {
   if (state.modalOpen || state.submittingScore) return;
   AudioCue.unlock();
-  if (state.gold < amount) {
-    spawnPopup(795, 175, `Need ${amount}g!`, "#fb7185");
-    return;
-  }
-  if (state.hp >= CASTLE_MAX_HP) {
-    spawnPopup(795, 175, "HP FULL (1000)!", "#86efac");
-    return;
-  }
+  if (state.gold < amount) { spawnPopup(795, 175, `Need ${amount}g!`, "#fb7185"); return; }
+  if (state.hp >= CASTLE_MAX_HP) { spawnPopup(795, 175, "HP FULL (1000)!", "#86efac"); return; }
   const gained = Math.min(amount, CASTLE_MAX_HP - state.hp);
   state.gold -= amount;
   state.hp += gained;
@@ -918,14 +992,8 @@ function handleRepairTier(amount) {
 function handleRefillShakti() {
   if (state.modalOpen || state.submittingScore) return;
   AudioCue.unlock();
-  if (state.mana >= SHAKTI_CAP) {
-    spawnPopup(780, 140, "SHAKTI FULL!", "#c4b5fd");
-    return;
-  }
-  if (state.gold < SHAKTI_REFILL_COST) {
-    spawnPopup(780, 140, `Need ${SHAKTI_REFILL_COST}g!`, "#fb7185");
-    return;
-  }
+  if (state.mana >= SHAKTI_CAP) { spawnPopup(780, 140, "SHAKTI FULL!", "#c4b5fd"); return; }
+  if (state.gold < SHAKTI_REFILL_COST) { spawnPopup(780, 140, `Need ${SHAKTI_REFILL_COST}g!`, "#fb7185"); return; }
   state.gold -= SHAKTI_REFILL_COST;
   state.mana = SHAKTI_CAP;
   AudioCue.build();
@@ -950,6 +1018,17 @@ function handleTandavReloadOrFire() {
     state.screenShake = 1.05;
     state.stormFlash = 0.65;
     AudioCue.storm();
+
+    state.stormEffects.push({
+      type: "ring",
+      x: CASTLE_ANCHOR.x,
+      y: CASTLE_ANCHOR.y - 20,
+      radius: 18,
+      maxRadius: 560,
+      life: 0.65,
+      maxLife: 0.65,
+      color: "#fde047"
+    });
 
     let hits = 0;
     state.demons.forEach(d => {
@@ -1028,8 +1107,16 @@ function resellTowerAtPad(padIndex) {
   return true;
 }
 
+function handleSellSelectedButton() {
+  if (state.modalOpen || state.submittingScore) return;
+  const targetIdx = state.hoveredPad >= 0 ? state.hoveredPad : state.selectedPad;
+  if (targetIdx < 0 || !resellTowerAtPad(targetIdx)) {
+    spawnPopup(440, 185, "Tap a built cannon first, then Sell Pad", "#cbd5e1");
+  }
+}
+
 /* ============================================================================
-   6. QUESTION MODAL (UN-TIMED EXPLANATION + WELLBEING GATE + 60s LOCK)
+   7. QUESTION MODAL (UN-TIMED EXPLANATION + WELLBEING GATE + 60s LOCK)
    ============================================================================ */
 function finishQuestionModal() {
   const ch = state.currentChallenge;
@@ -1046,9 +1133,7 @@ function finishQuestionModal() {
   if (ch.answeredRight) {
     if (ch.onSuccess) ch.onSuccess(ch.fastAnswer);
   } else {
-    if (ch.countsTowardLock && ch.subject) {
-      lockSubjectFor60s(ch.subject);
-    }
+    if (ch.countsTowardLock && ch.subject) lockSubjectFor60s(ch.subject);
     if (ch.onFail) ch.onFail();
   }
 }
@@ -1210,7 +1295,7 @@ function resolveQuestion(choiceIdx) {
 }
 
 /* ============================================================================
-   7. WAVES, TOWER PLACEMENT, SIMULATION & RENDERING
+   8. WAVES, TOWER PLACEMENT, SIMULATION & RETRO-3D CANVAS RENDERING
    ============================================================================ */
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
@@ -1295,12 +1380,34 @@ function buildSkyLightningBolt(targetX, targetY) {
   return pts;
 }
 
-function pushStormBolt(x, y, color) {
-  state.stormEffects.push({ type: "bolt", points: buildSkyLightningBolt(x, y), life: 0.65, maxLife: 0.65, color });
+function buildBoltBranches(points) {
+  const branches = [];
+  for (let i = 2; i < points.length - 2; i += 2) {
+    if (Math.random() < 0.6) {
+      const p = points[i];
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      branches.push([
+        p,
+        { x: p.x + dir * (14 + Math.random() * 18), y: p.y + 14 + Math.random() * 12 },
+        { x: p.x + dir * (26 + Math.random() * 22), y: p.y + 30 + Math.random() * 16 }
+      ]);
+    }
+  }
+  return branches;
 }
 
-// Wellbeing Gate for Ultimate Storm (100 Shakti):
-// Right: 5s freeze + 20% power reduction; Wrong/Expiry: -40 Shakti
+function pushStormBolt(x, y, color) {
+  const points = buildSkyLightningBolt(x, y);
+  state.stormEffects.push({
+    type: "bolt",
+    points,
+    branches: buildBoltBranches(points),
+    life: 0.7,
+    maxLife: 0.7,
+    color
+  });
+}
+
 function triggerUltimateStorm() {
   if (state.mana < STORM_SHAKTI_COST || state.modalOpen || state.submittingScore) return;
   AudioCue.unlock();
@@ -1315,6 +1422,17 @@ function triggerUltimateStorm() {
       state.screenShake = 0.9;
       state.stormFlash = 0.7;
       AudioCue.storm();
+
+      state.stormEffects.push({
+        type: "ring",
+        x: 440,
+        y: 225,
+        radius: 18,
+        maxRadius: 520,
+        life: 0.8,
+        maxLife: 0.8,
+        color: "#e879f9"
+      });
 
       state.demons.forEach(d => {
         d.freezeTimer = Math.max(d.freezeTimer || 0, 5.0);
@@ -1355,6 +1473,7 @@ function handleBoardClick(evt) {
   for (let idx = 0; idx < BUILD_PADS.length; idx++) {
     const pad = BUILD_PADS[idx];
     if (Math.hypot(px - pad.x, py - pad.y) > hitR) continue;
+    state.selectedPad = idx;
 
     const existing = state.towers.find(t => t.padIndex === idx);
     if (existing) {
@@ -1435,7 +1554,7 @@ function handleBoardClick(evt) {
           range: getTowerRangeForLevel(cfg, 1),
           fireRate: cfg.fireRate,
           totalSpent: cfg.cost,
-          targetMode: "first",
+          targetMode: TARGET_MODES[state.targetModeIndex] || "first",
           primary: cfg.primary,
           accent: cfg.accent
         });
@@ -1520,6 +1639,7 @@ function stepSimulation(dt) {
         const breachDmg = Math.round(d.castleDamage * (d.powerMult || 1));
         state.hp = Math.max(0, state.hp - breachDmg);
         AudioCue.lose();
+        spawnBurst(805, 222, "#fb7185", 18);
         spawnPopup(785, 185, `-${breachDmg} HP`, "#fb7185");
         state.demons.splice(i, 1);
         refreshHud(false);
@@ -1585,11 +1705,21 @@ function stepSimulation(dt) {
     }
   }
 
-  state.stormEffects.forEach(ef => {
+  for (let i = state.zapArcs.length - 1; i >= 0; i--) {
+    state.zapArcs[i].life -= dt;
+    if (state.zapArcs[i].life <= 0) state.zapArcs.splice(i, 1);
+  }
+
+  for (let i = state.stormEffects.length - 1; i >= 0; i--) {
+    const ef = state.stormEffects[i];
     ef.life -= dt;
-    if (ef.type === "ring") ef.radius += 340 * dt;
-  });
-  state.stormEffects = state.stormEffects.filter(ef => ef.life > 0);
+    if (ef.type === "ring") {
+      const progress = 1 - Math.max(0, ef.life / ef.maxLife);
+      ef.radius = 10 + (ef.maxRadius - 10) * progress;
+    }
+    if (ef.life <= 0) state.stormEffects.splice(i, 1);
+  }
+
   state.particles.forEach(pt => { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt; });
   state.particles = state.particles.filter(pt => pt.life > 0);
   state.popups.forEach(pop => { pop.y -= 24 * dt; pop.life -= dt; });
@@ -1597,7 +1727,7 @@ function stepSimulation(dt) {
 
   if (state.waveActive && state.spawnQueue.length === 0 && state.demons.length === 0) {
     state.waveActive = false;
-    if (state.hp >= CASTLE_MAX_HP || (state.hp === CASTLE_MAX_HP && state.demons.length === 0)) {
+    if (state.hp >= CASTLE_MAX_HP) {
       const bonus = Math.round(100 * Math.pow(1.1, state.wave - 1));
       state.gold += bonus;
       spawnPopup(440, 150, `FLAWLESS WAVE +${bonus}g!`, "#4ade80", 15);
@@ -1718,33 +1848,98 @@ function renderLoop(now) {
 function drawScene() {
   ctx.save();
   if (state.screenShake > 0) {
-    const mag = state.screenShake * 14;
+    const mag = state.screenShake * 16;
     ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
   }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  const activePath = getActivePath();
-  ctx.fillStyle = "#07122c";
+  const assaultActive = getActivePath() === PATH_ASSAULT;
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  if (assaultActive) {
+    skyGrad.addColorStop(0, "#140722");
+    skyGrad.addColorStop(0.55, "#1f0e38");
+    skyGrad.addColorStop(1, "#090617");
+  } else {
+    skyGrad.addColorStop(0, "#050c1f");
+    skyGrad.addColorStop(0.55, "#0b1838");
+    skyGrad.addColorStop(1, "#060e22");
+  }
+  ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  for (let i = 0; i < 32; i++) {
+    const sx = (i * 179) % canvas.width;
+    const sy = (i * 101) % canvas.height;
+    const tw = 0.2 + 0.22 * Math.sin(state.worldTime * 2.4 + i);
+    ctx.fillStyle = `rgba(224, 242, 254, ${tw.toFixed(2)})`;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.06)";
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= canvas.width; x += 44) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+  }
+  for (let y = 0; y <= canvas.height; y += 45) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+  }
+
+  const activePath = getActivePath();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = "#1f356a";
-  ctx.lineWidth = 38;
+  ctx.strokeStyle = "#060a14";
+  ctx.lineWidth = 50;
   ctx.beginPath();
   activePath.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
   ctx.stroke();
 
+  ctx.strokeStyle = assaultActive ? "#4c287a" : "#283f78";
+  ctx.lineWidth = 36;
+  ctx.stroke();
+
+  ctx.setLineDash([12, 18]);
+  ctx.lineDashOffset = -state.worldTime * (assaultActive ? 48 : 34);
+  ctx.strokeStyle = assaultActive ? "rgba(232, 121, 249, 0.55)" : "rgba(56, 189, 248, 0.45)";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  drawCastleRetro3D(773, 162, 58, 118);
+
   BUILD_PADS.forEach((pad, idx) => {
     const built = state.towers.find(t => t.padIndex === idx);
-    if (!built) {
+    const hovered = state.hoveredPad === idx;
+    const selected = state.selectedPad === idx;
+
+    if (hovered || selected) {
+      const ref = built || state.activeTowers[state.selectedSubject] || BASE_TOWER_SPECS.maths;
+      const previewRange = built ? built.range : getTowerRangeForLevel(ref, 1);
       ctx.beginPath();
-      ctx.arc(pad.x, pad.y, 19, 0, Math.PI * 2);
-      ctx.fillStyle = state.hoveredPad === idx ? "rgba(56,189,248,0.25)" : "rgba(56,189,248,0.1)";
+      ctx.arc(pad.x, pad.y, previewRange, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
       ctx.fill();
-      ctx.strokeStyle = "#38bdf8";
+      ctx.strokeStyle = selected ? "rgba(253, 224, 71, 0.55)" : "rgba(125, 211, 252, 0.55)";
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (!built) {
+      const pulse = 20 + Math.sin(state.worldTime * 3.8 + idx) * 2;
+      ctx.fillStyle = "rgba(2, 6, 16, 0.65)";
+      ctx.beginPath();
+      ctx.ellipse(pad.x, pad.y + 8, pulse, pulse * 0.65, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(pad.x, pad.y, pulse, 0, Math.PI * 2);
+      ctx.fillStyle = hovered ? "rgba(56, 189, 248, 0.24)" : "rgba(56, 189, 248, 0.1)";
+      ctx.fill();
+      ctx.strokeStyle = hovered || selected ? "#fde047" : "#38bdf8";
       ctx.lineWidth = 2;
       ctx.stroke();
+
       ctx.fillStyle = "#e2e8f0";
       ctx.font = "900 14px monospace";
       ctx.textAlign = "center";
@@ -1752,78 +1947,87 @@ function drawScene() {
     }
   });
 
-  // Castle
-  const ratio = Math.max(0, Math.min(1, state.hp / CASTLE_MAX_HP));
-  ctx.fillStyle = "#263c75";
-  ctx.strokeStyle = "#fbbf24";
-  ctx.lineWidth = 2.5;
-  ctx.fillRect(773, 162, 58, 118);
-  ctx.strokeRect(773, 162, 58, 118);
-  ctx.fillStyle = "#050914";
-  ctx.fillRect(767, 290, 70, 7);
-  ctx.fillStyle = ratio > 0.5 ? "#22c55e" : "#fb7185";
-  ctx.fillRect(767, 290, 70 * ratio, 7);
+  state.towers.forEach(t => drawTowerRetro3D(t));
+  state.demons.forEach(d => drawDemonRetro3D(d));
 
-  state.towers.forEach(t => {
+  state.zapArcs.forEach(z => {
+    ctx.save();
+    ctx.strokeStyle = z.color;
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(t.x, t.y, 20, 0, Math.PI * 2);
-    ctx.fillStyle = t.primary;
-    ctx.fill();
-    ctx.strokeStyle = "#060b18";
-    ctx.lineWidth = 2;
+    ctx.moveTo(z.x1, z.y1);
+    ctx.lineTo((z.x1 + z.x2) / 2 + (Math.random() - 0.5) * 16, (z.y1 + z.y2) / 2 + (Math.random() - 0.5) * 16);
+    ctx.lineTo(z.x2, z.y2);
     ctx.stroke();
-    ctx.fillStyle = "#040914";
-    ctx.font = "900 10px monospace";
-    ctx.textAlign = "center";
-    ctx.fillText(`L${t.level}`, t.x, t.y + 3);
-  });
-
-  state.demons.forEach(d => {
-    const r = d.isBoss ? 21 : (d.isBrute ? 16 : 13);
-    ctx.beginPath();
-    ctx.arc(d.x, d.y, r, 0, Math.PI * 2);
-    ctx.fillStyle = d.hitFlash > 0 ? "#ffffff" : (d.freezeTimer > 0 ? "#7dd3fc" : d.color);
-    ctx.fill();
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = "#050914";
-    ctx.fillRect(d.x - 14, d.y - r - 9, 28, 4);
-    ctx.fillStyle = d.isBoss ? "#fb7185" : "#22c55e";
-    ctx.fillRect(d.x - 14, d.y - r - 9, 28 * Math.max(0, d.hp / d.maxHp), 4);
-  });
-
-  state.projectiles.forEach(p => {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
-    ctx.fillStyle = p.color;
-    ctx.fill();
+    ctx.restore();
   });
 
   state.stormEffects.forEach(ef => {
+    const alpha = Math.max(0, ef.life / ef.maxLife);
     ctx.save();
-    ctx.globalAlpha = Math.max(0, ef.life / ef.maxLife);
-    ctx.strokeStyle = ef.color;
-    ctx.lineWidth = 4;
-    if (ef.points?.length) {
+    ctx.globalAlpha = alpha;
+    if (ef.type === "bolt" && ef.points?.length) {
+      ctx.shadowColor = ef.color;
+      ctx.shadowBlur = 24;
+      ctx.strokeStyle = ef.color;
+      ctx.lineWidth = 8;
       ctx.beginPath();
       ef.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
       ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      (ef.branches || []).forEach(br => {
+        ctx.beginPath();
+        br.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.strokeStyle = ef.color;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      });
+    } else if (ef.type === "ring") {
+      ctx.strokeStyle = ef.color;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(ef.x, ef.y, ef.radius, 0, Math.PI * 2);
+      ctx.stroke();
     }
+    ctx.restore();
+  });
+
+  state.projectiles.forEach(p => {
+    ctx.save();
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    ctx.strokeStyle = "#040914";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
     ctx.restore();
   });
 
   state.particles.forEach(pt => {
     ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
     ctx.fillStyle = pt.color;
-    ctx.fillRect(pt.x, pt.y, pt.size, pt.size);
+    ctx.fillRect(pt.x - pt.size * 0.7, pt.y - pt.size * 0.7, pt.size * 1.4, pt.size * 1.4);
   });
   ctx.globalAlpha = 1;
 
+  if (state.stormFlash > 0) {
+    ctx.fillStyle = `rgba(232, 121, 249, ${Math.min(0.45, state.stormFlash * 0.5).toFixed(2)})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
   state.popups.forEach(pop => {
-    ctx.globalAlpha = Math.max(0, Math.min(1, pop.life));
+    ctx.globalAlpha = Math.max(0, Math.min(1, pop.life * 1.4));
     ctx.font = `900 ${pop.size || 13}px monospace`;
     ctx.textAlign = "center";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#040914";
+    ctx.strokeText(pop.text, pop.x, pop.y);
     ctx.fillStyle = pop.color;
     ctx.fillText(pop.text, pop.x, pop.y);
   });
@@ -1831,6 +2035,209 @@ function drawScene() {
   ctx.restore();
 }
 
+function drawCastleRetro3D(x, y, w, h) {
+  ctx.save();
+  const t = state.worldTime;
+  const hpRatio = Math.max(0, Math.min(1, state.hp / CASTLE_MAX_HP));
+
+  ctx.fillStyle = "rgba(0, 0, 0, 0.56)";
+  ctx.beginPath();
+  ctx.ellipse(x + w * 0.5, y + h + 7, w * 0.95, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const stone = (gx, gy, gw, gh) => {
+    const g = ctx.createLinearGradient(gx, gy, gx + gw, gy);
+    g.addColorStop(0, "#3d5aa3");
+    g.addColorStop(0.55, "#22356a");
+    g.addColorStop(1, "#0e1834");
+    return g;
+  };
+  const battlements = (bx, by, bw, count) => {
+    const mw = bw / (count * 2 - 1);
+    for (let i = 0; i < count; i++) {
+      ctx.fillRect(bx + i * mw * 2, by - 7, mw, 7);
+      ctx.strokeRect(bx + i * mw * 2, by - 7, mw, 7);
+    }
+  };
+
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.2;
+  [x - 10, x + w - 6].forEach((tx, i) => {
+    ctx.fillStyle = stone(tx, y - 6, 16, h + 6);
+    ctx.fillRect(tx, y - 6, 16, h + 6);
+    ctx.strokeRect(tx, y - 6, 16, h + 6);
+    ctx.fillStyle = i === 0 ? "#be123c" : "#7e22ce";
+    ctx.beginPath();
+    ctx.moveTo(tx - 3, y - 13);
+    ctx.lineTo(tx + 8, y - 36);
+    ctx.lineTo(tx + 19, y - 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  ctx.fillStyle = stone(x, y, w, h);
+  ctx.strokeStyle = state.hoveredCastle ? "#ffffff" : "#fbbf24";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#2d4585";
+  battlements(x + 2, y, w - 4, 4);
+
+  const glow = 0.65 + 0.35 * Math.sin(t * 3.8);
+  ctx.fillStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
+  [x + 13, x + w - 23].forEach(wx => ctx.fillRect(wx, y + 22, 10, 12));
+
+  const cx = CASTLE_ANCHOR.x;
+  const cy = CASTLE_ANCHOR.y - 25;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(state.castleCannonAngle);
+  ctx.translate(-(state.castleCannonRecoil || 0) * 4, 0);
+  ctx.fillStyle = "#fde047";
+  ctx.fillRect(3, -5, 18, 10);
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(3, -5, 18, 10);
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, state.castleCannonInstalled ? 12 : 9, 0, Math.PI * 2);
+  ctx.fillStyle = state.castleCannonInstalled ? "#fbbf24" : "rgba(251, 191, 36, 0.25)";
+  ctx.fill();
+  ctx.strokeStyle = "#fde047";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  const barW = w + 12;
+  ctx.fillStyle = "#050914";
+  ctx.fillRect(x - 6, y + h + 12, barW, 6);
+  ctx.fillStyle = hpRatio > 0.5 ? "#22c55e" : (hpRatio > 0.25 ? "#fbbf24" : "#fb7185");
+  ctx.fillRect(x - 6, y + h + 12, barW * hpRatio, 6);
+
+  ctx.fillStyle = "#fde047";
+  ctx.font = "900 9px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(`CASTLE • ${state.tandavCharges}/4`, x + w * 0.5, y + 54);
+  ctx.restore();
+}
+
+function drawTowerRetro3D(t) {
+  ctx.save();
+  const recoilOffset = (t.recoil || 0) * 4.5;
+  const locked = getLockRemainingSec(t.subject) > 0;
+
+  if (t.level >= 4) {
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, 24 + Math.sin(state.worldTime * 5) * 2, 0, Math.PI * 2);
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+  ctx.beginPath();
+  ctx.ellipse(t.x + 3, t.y + 16, 21, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const baseGrad = ctx.createLinearGradient(t.x - 19, t.y - 19, t.x + 19, t.y + 19);
+  baseGrad.addColorStop(0, "#2d437a");
+  baseGrad.addColorStop(1, "#090f21");
+  ctx.beginPath();
+  ctx.arc(t.x, t.y, 20, 0, Math.PI * 2);
+  ctx.fillStyle = baseGrad;
+  ctx.fill();
+  ctx.strokeStyle = locked ? "#fb7185" : (t.level >= 4 ? "#fde047" : t.primary);
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(t.x, t.y);
+  ctx.rotate(t.angle);
+  ctx.translate(-recoilOffset, 0);
+  ctx.fillStyle = t.accent;
+  ctx.fillRect(4, -5, 17, 10);
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(4, -5, 17, 10);
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(t.x - 1, t.y - 1, 11.5, 0, Math.PI * 2);
+  ctx.fillStyle = t.primary;
+  ctx.fill();
+  ctx.strokeStyle = "#060b18";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = "#040914";
+  ctx.font = "900 10px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(locked ? "🔒" : `L${t.level}`, t.x - 1, t.y + 2.5);
+  ctx.restore();
+}
+
+function drawEnemyBars(d, cx, topY) {
+  const barW = d.isBoss ? 42 : (d.isBrute ? 32 : 26);
+  const barX = cx - barW / 2;
+  let barY = topY - 8;
+
+  ctx.fillStyle = "#050914";
+  ctx.fillRect(barX - 1, barY - 1, barW + 2, 6);
+  ctx.fillStyle = d.freezeTimer > 0 ? "#38bdf8" : (d.isBoss ? "#fb7185" : "#22c55e");
+  ctx.fillRect(barX, barY, barW * Math.max(0, d.hp / d.maxHp), 4);
+
+  if (d.maxShield > 0 && d.shield > 0) {
+    barY -= 6;
+    ctx.fillStyle = "#050914";
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillRect(barX, barY, barW * Math.max(0, d.shield / d.maxShield), 3);
+  }
+}
+
+function drawDemonRetro3D(d) {
+  const isFrozen = (d.freezeTimer || 0) > 0;
+  const bob = isFrozen ? 0 : Math.sin(state.worldTime * 8.5 + d.x * 0.04) * 2.5;
+  const radius = d.isBoss ? 21 : (d.isBrute ? 16 : (d.isScout ? 11 : 13));
+  const lift = d.isFlyer ? 16 : 0;
+  const cx = d.x;
+  const cy = d.y + bob - lift;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+  ctx.beginPath();
+  ctx.ellipse(d.x, d.y + radius + 3, radius * 0.9, radius * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = d.hitFlash > 0 ? "#ffffff" : (isFrozen ? "#7dd3fc" : (d.color || "#fb923c"));
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  if (d.isBrute) ctx.roundRect(cx - radius, cy - radius, radius * 2, radius * 2, 5);
+  else ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#090d16";
+  ctx.fillRect(cx - 5, cy - 3, 3, 3);
+  ctx.fillRect(cx + 2, cy - 3, 3, 3);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "900 8px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(String(d.subject || "").toUpperCase().slice(0, 5), cx, cy + 8);
+
+  drawEnemyBars(d, cx, cy - radius - 4);
+  ctx.restore();
+}
+
+/* ============================================================================
+   9. HUD, MASTER TRACKER & EVENTS
+   ============================================================================ */
 function triggerFlyBadge(chipId, delta, suffix = "") {
   const chip = document.getElementById(chipId);
   if (!chip || !delta) return;
@@ -1866,8 +2273,7 @@ function refreshHud(animate = true) {
     ? `Shiv-Tandav (${state.tandavCharges}/4)`
     : "Shiv-Tandav (1000g)";
 
-  const bonusBtn = document.getElementById("bonusQuizBtn");
-  bonusBtn.disabled = state.bonusQuestions.length === 0;
+  document.getElementById("bonusQuizBtn").disabled = state.bonusQuestions.length === 0;
 
   if (animate) {
     if (dGold) triggerFlyBadge("goldChip", dGold, "g");
@@ -1887,9 +2293,6 @@ function refreshMastery() {
     }).join("");
 }
 
-/* ============================================================================
-   8. EVENTS
-   ============================================================================ */
 document.addEventListener("DOMContentLoaded", async () => {
   await loadQuestionBank(false);
 
@@ -1920,12 +2323,22 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("verifyEnterBtn").addEventListener("click", handleVerifyLogin);
   document.getElementById("demoEnterBtn").addEventListener("click", handleDemoLogin);
 
+  document.getElementById("howToPlayBtn").addEventListener("click", () => openTutorialModal(0));
+  document.getElementById("tutorialPrevBtn").addEventListener("click", () => openTutorialModal(state.tutorialIndex - 1));
+  document.getElementById("tutorialSkipBtn").addEventListener("click", closeTutorialModal);
+  document.getElementById("tutorialNextBtn").addEventListener("click", () => {
+    if (state.tutorialIndex >= TUTORIAL_SLIDES.length - 1) closeTutorialModal();
+    else openTutorialModal(state.tutorialIndex + 1);
+  });
+
   document.getElementById("muteToggleBtn").addEventListener("click", () => {
     const isMuted = AudioCue.toggleMute();
     document.getElementById("muteToggleBtn").textContent = isMuted ? "🔇" : "🔊";
   });
 
   document.getElementById("resetRunBtn").addEventListener("click", () => resetMatch(false));
+  document.getElementById("targetModeBtn").addEventListener("click", cycleTargetMode);
+  document.getElementById("sellSelectedBtn").addEventListener("click", handleSellSelectedButton);
 
   document.getElementById("liveLangSelect").addEventListener("change", e => {
     state.lang = e.target.value;
@@ -1934,8 +2347,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && document.getElementById("latest50Modal").classList.contains("open")) {
-      document.getElementById("latest50Modal").classList.remove("open");
+    if (e.key === "Escape") {
+      if (document.getElementById("tutorialModal").classList.contains("open")) closeTutorialModal();
+      if (document.getElementById("latest50Modal").classList.contains("open")) {
+        document.getElementById("latest50Modal").classList.remove("open");
+      }
     }
     if (!state.user || state.modalOpen || state.submittingScore) return;
     const keys = Object.values(state.activeTowers);
