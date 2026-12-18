@@ -41,9 +41,9 @@
     .btn {
       border: none;
       border-radius: 12px;
-      padding: 10px 16px;
+      padding: 10px 14px;
       font-weight: 800;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
       cursor: pointer;
       color: #031024;
       background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
@@ -91,10 +91,13 @@
       color: #ffffff;
       box-shadow: 0 6px 20px rgba(79, 70, 229, 0.36);
     }
-    .btn-mana small { display: block; font-size: 0.68rem; font-weight: 700; opacity: 0.85; }
+    .btn-mana small { display: block; font-size: 0.66rem; font-weight: 700; opacity: 0.88; }
 
-    .action-btns { display: flex; gap: 8px; flex-wrap: wrap; }
-    .action-btns .btn { min-height: 42px; }
+    .action-btns { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+    .action-btns .btn { min-height: 40px; }
+
+    .repair-group { display: flex; gap: 5px; flex-wrap: wrap; }
+    .repair-group .btn { padding: 8px 10px; font-size: 0.78rem; }
 
     .badge {
       display: inline-flex;
@@ -122,6 +125,23 @@
       background: rgba(251, 191, 36, 0.15);
       border-color: rgba(251, 191, 36, 0.62);
       color: #fde047;
+    }
+
+    /* Non-blocking Portrait Rotate Tip */
+    #rotateTip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 12px;
+      background: rgba(251, 191, 36, 0.14);
+      border-bottom: 1px solid rgba(251, 191, 36, 0.4);
+      color: #fde047;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    @media (orientation: portrait) and (max-width: 760px) {
+      #rotateTip:not(.dismissed) { display: flex; }
     }
 
     /* Entry Screen */
@@ -204,20 +224,20 @@
 
     .top-hud {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; padding: 11px 18px;
+      gap: 10px; padding: 10px 16px;
       background: rgba(8, 15, 34, 0.96); backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
     }
     .player-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-    .hud-stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .hud-stats { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
     .stat-chip {
       position: relative;
       background: rgba(4, 8, 19, 0.94);
       border: 1.5px solid var(--border);
       border-radius: 11px;
-      padding: 6px 12px;
-      font-size: 0.82rem;
+      padding: 5px 11px;
+      font-size: 0.8rem;
       font-weight: 700;
       display: flex;
       align-items: center;
@@ -225,16 +245,10 @@
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 3px 0 rgba(2, 5, 14, 0.85);
       transition: transform 0.16s ease, border-color 0.16s ease;
     }
-    .stat-chip strong { color: var(--gold); font-size: 0.95rem; }
+    .stat-chip strong { color: var(--gold); font-size: 0.92rem; }
     .stat-chip.timer-chip strong { color: #86efac; }
-    .stat-chip.pulse-up {
-      transform: translateY(-2px) scale(1.04);
-      border-color: var(--emerald);
-    }
-    .stat-chip.pulse-down {
-      transform: translateY(1px) scale(0.98);
-      border-color: var(--rose);
-    }
+    .stat-chip.pulse-up { transform: translateY(-2px) scale(1.04); border-color: var(--emerald); }
+    .stat-chip.pulse-down { transform: translateY(1px) scale(0.98); border-color: var(--rose); }
 
     @keyframes flyInOutUp {
       0% { opacity: 0; transform: translate(-50%, 6px) scale(0.86); }
@@ -242,7 +256,6 @@
       75% { opacity: 1; transform: translate(-50%, -18px) scale(1); }
       100% { opacity: 0; transform: translate(-50%, -28px) scale(0.92); }
     }
-
     @keyframes flyInOutDown {
       0% { opacity: 0; transform: translate(-50%, -6px) scale(0.86); }
       18% { opacity: 1; transform: translate(-50%, 4px) scale(1.05); }
@@ -251,30 +264,14 @@
     }
 
     .fly-delta {
-      position: absolute;
-      left: 50%;
-      top: 100%;
-      margin-top: 3px;
-      padding: 2px 7px;
-      border-radius: 7px;
-      font-size: 0.74rem;
-      font-weight: 900;
-      letter-spacing: 0.3px;
-      pointer-events: none;
-      white-space: nowrap;
-      z-index: 40;
-      background: rgba(6, 12, 28, 0.96);
-      border: 1px solid currentColor;
+      position: absolute; left: 50%; top: 100%; margin-top: 3px;
+      padding: 2px 7px; border-radius: 7px; font-size: 0.74rem; font-weight: 900;
+      letter-spacing: 0.3px; pointer-events: none; white-space: nowrap; z-index: 40;
+      background: rgba(6, 12, 28, 0.96); border: 1px solid currentColor;
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65);
     }
-    .fly-delta.pos {
-      color: #4ade80;
-      animation: flyInOutUp 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    .fly-delta.neg {
-      color: #fb7185;
-      animation: flyInOutDown 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
+    .fly-delta.pos { color: #4ade80; animation: flyInOutUp 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .fly-delta.neg { color: #fb7185; animation: flyInOutDown 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 
     .main-grid {
       width: 100%; max-width: 1400px; margin: 0 auto; padding: 14px 16px 22px;
@@ -299,7 +296,7 @@
     }
 
     .tower-picker {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 10px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px;
     }
     .tower-card {
       background: linear-gradient(180deg, rgba(24, 41, 84, 0.96) 0%, rgba(10, 19, 42, 0.99) 100%);
@@ -312,6 +309,10 @@
     .tower-card.selected {
       border-color: var(--gold);
       box-shadow: 0 5px 0 rgba(120, 53, 15, 0.7), 0 0 22px rgba(251, 191, 36, 0.24);
+    }
+    .tower-card.locked {
+      border-color: rgba(251, 113, 133, 0.72);
+      opacity: 0.72;
     }
     .tower-card.castle-card {
       border-color: rgba(251, 191, 36, 0.52);
@@ -333,9 +334,7 @@
       background: rgba(251, 191, 36, 0.15); padding: 2px 7px; border-radius: 6px; white-space: nowrap;
     }
     .tower-card-desc { font-size: 0.73rem; color: #cbd5e1; display: block; line-height: 1.32; }
-    .tower-card-meta {
-      display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px;
-    }
+    .tower-card-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
     .tower-card-count {
       font-size: 0.7rem; font-weight: 800; padding: 2px 7px; border-radius: 6px;
       background: rgba(56, 189, 248, 0.15); color: #7dd3fc;
@@ -345,10 +344,8 @@
       background: rgba(34, 197, 94, 0.16); color: #86efac;
     }
 
-    .action-bar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-    }
-    .hint-text { font-size: 0.8rem; color: var(--muted); }
+    .action-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .hint-text { font-size: 0.79rem; color: var(--muted); }
 
     /* Side Column */
     .side-col { display: flex; flex-direction: column; gap: 14px; }
@@ -376,61 +373,32 @@
 
     /* Modals */
     .modal-wrap {
-      position: fixed;
-      inset: 0;
-      background: rgba(2, 5, 14, 0.88);
-      backdrop-filter: blur(8px);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      z-index: 90;
+      position: fixed; inset: 0; background: rgba(2, 5, 14, 0.88);
+      backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center;
+      padding: 16px; z-index: 90;
     }
     .modal-wrap.open { display: flex; }
 
-    #questionModal {
-      background: rgba(3, 7, 20, 0.97);
-      backdrop-filter: blur(12px);
-      padding: 20px;
-      z-index: 120;
-    }
+    #questionModal { background: rgba(3, 7, 20, 0.97); backdrop-filter: blur(12px); padding: 20px; z-index: 120; }
     #questionModal .modal-box {
-      max-width: 780px;
-      width: 100%;
-      max-height: 94vh;
-      overflow-y: auto;
+      max-width: 780px; width: 100%; max-height: 94vh; overflow-y: auto;
       border: 2px solid rgba(56, 189, 248, 0.65);
       box-shadow: 0 0 0 9999px rgba(3, 7, 20, 0.95), 0 32px 90px rgba(0, 0, 0, 0.92);
     }
 
-    #savingModal {
-      z-index: 140;
-      background: rgba(2, 6, 16, 0.82);
-      backdrop-filter: blur(6px);
-    }
+    #savingModal { z-index: 140; background: rgba(2, 6, 16, 0.82); backdrop-filter: blur(6px); }
     .saving-card {
-      width: 100%;
-      max-width: 390px;
-      background: #0d1834;
-      border: 1.5px solid rgba(56, 189, 248, 0.55);
-      border-radius: 20px;
-      padding: 28px 24px;
-      text-align: center;
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.82);
+      width: 100%; max-width: 390px; background: #0d1834;
+      border: 1.5px solid rgba(56, 189, 248, 0.55); border-radius: 20px;
+      padding: 28px 24px; text-align: center; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.82);
     }
     .spinner-ring {
-      width: 44px;
-      height: 44px;
-      margin: 0 auto 14px;
-      border-radius: 50%;
+      width: 44px; height: 44px; margin: 0 auto 14px; border-radius: 50%;
       border: 4px solid rgba(148, 163, 184, 0.25);
-      border-top-color: var(--gold);
-      border-right-color: var(--cyan);
+      border-top-color: var(--gold); border-right-color: var(--cyan);
       animation: spinLoader 0.85s linear infinite;
     }
-    @keyframes spinLoader {
-      to { transform: rotate(360deg); }
-    }
+    @keyframes spinLoader { to { transform: rotate(360deg); } }
 
     .modal-box {
       width: 100%; max-width: 620px; background: #0e1836;
@@ -462,12 +430,7 @@
       background: #060b1a; border: 1px solid rgba(125, 211, 252, 0.25);
       font-size: 0.88rem; line-height: 1.48; color: #e2e8f0;
     }
-    .q-feedback-actions {
-      margin-top: 12px;
-      display: flex;
-      justify-content: flex-end;
-      gap: 10px;
-    }
+    .q-feedback-actions { margin-top: 12px; display: flex; justify-content: flex-end; gap: 10px; }
 
     /* Phone & tablet layout */
     button, .seg-btn, .choice-opt, .tower-card { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
@@ -484,8 +447,10 @@
       .tower-card { padding: 10px; min-height: 64px; }
       .action-bar { flex-direction: column; align-items: stretch; }
       .action-btns { display: grid; grid-template-columns: 1fr 1fr; }
-      .action-btns .btn { min-height: 50px; padding: 10px 8px; font-size: 0.82rem; }
-      .action-btns #startWaveBtn { grid-column: 1 / -1; }
+      .action-btns .btn { min-height: 46px; padding: 8px; font-size: 0.8rem; }
+      .action-btns #startWaveBtn,
+      .action-btns .repair-group { grid-column: 1 / -1; }
+      .repair-group { display: grid; grid-template-columns: repeat(3, 1fr); }
       .hint-text { font-size: 0.74rem; }
       .side-box { padding: 12px; }
       .seg-btn { min-height: 46px; }
@@ -501,6 +466,12 @@
   </style>
 </head>
 <body>
+
+  <!-- NON-BLOCKING PORTRAIT TIP -->
+  <div id="rotateTip">
+    <span>📱 Rotate to landscape for the widest battlefield view</span>
+    <button type="button" id="dismissRotateTip" class="btn btn-ghost" style="padding:3px 9px; font-size:0.72rem;">Got it</button>
+  </div>
 
   <!-- ENTRY / AUTHENTICATION SCREEN -->
   <section id="entryScreen">
@@ -571,21 +542,23 @@
       </div>
 
       <div class="hud-stats">
-        <div class="stat-chip">🏰 HP: <strong id="hudHp">100</strong></div>
-        <div class="stat-chip" id="goldChip">🪙 Gold: <strong id="hudGold">105</strong></div>
-        <div class="stat-chip" id="manaChip">✨ Mana: <strong id="hudMana">45</strong></div>
+        <div class="stat-chip">🏰 HP: <strong id="hudHp">1000</strong></div>
+        <div class="stat-chip" id="goldChip">🪙 Gold: <strong id="hudGold">120</strong></div>
+        <div class="stat-chip" id="manaChip">✨ Shakti: <strong id="hudMana">80</strong></div>
         <div class="stat-chip">🌊 Wave: <strong id="hudWave">1/6</strong></div>
         <div class="stat-chip timer-chip" id="hudTimerChip" style="display:none;">⏱️ Timer: <strong id="hudTimer">90.0s</strong></div>
         <div class="stat-chip" id="scoreChip">🏆 Score: <strong id="hudScore">0</strong></div>
       </div>
 
-      <div style="display:flex; gap:8px; align-items:center;">
-        <select id="liveLangSelect" title="Switch Language Mode anytime" style="padding:7px 10px; border-radius:9px; background:#040813; color:#fff; border:1px solid var(--border); font-weight:700;">
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <button type="button" id="muteToggleBtn" class="btn btn-ghost" style="padding:6px 10px;" title="Mute / Unmute SFX">🔊</button>
+        <button type="button" id="resetRunBtn" class="btn btn-ghost" style="padding:6px 10px;" title="Start a fresh run">New Game</button>
+        <select id="liveLangSelect" title="Switch Language Mode anytime" style="padding:6px 9px; border-radius:9px; background:#040813; color:#fff; border:1px solid var(--border); font-weight:700;">
           <option value="dual">Dual (EN + हि)</option>
           <option value="en">English + Peek</option>
           <option value="hi">हिन्दी + Peek</option>
         </select>
-        <button id="exitArenaBtn" class="btn btn-ghost" style="padding:7px 12px;">Exit</button>
+        <button id="exitArenaBtn" class="btn btn-ghost" style="padding:6px 11px;">Exit</button>
       </div>
     </header>
 
@@ -598,14 +571,19 @@
 
         <div class="action-bar">
           <div class="hint-text" id="arenaHintText">
-            <strong>8 pads</strong> (no per-subject cap) • <strong>Lv. 1–3</strong> main / <strong>Lv. 4–9</strong> Endless • <strong>Castle Cannon</strong> hits any foe + <strong>1000g</strong> wipes screen • <strong>100g → +100 HP</strong>
+            <strong>8 pads</strong> • <strong>20g base</strong> + <strong>10g/upgrade</strong> (Lv. 1–3 main / Lv. 4–9 Endless) • <strong>Resale: Spend − 10g</strong> • <strong>60s lock</strong> on missed quiz
           </div>
           <div class="action-btns">
             <button type="button" id="startWaveBtn" class="btn btn-gold">Start Wave 1</button>
-            <button type="button" id="castleBurstBtn" class="btn btn-gold" disabled title="1000 Gold: Instantly destroys all active enemies on screen">Castle Burst (1000g)</button>
-            <button type="button" id="repairHpBtn" class="btn btn-emerald" disabled>Repair +100 HP (100g)</button>
-            <button type="button" id="buyManaBtn" class="btn btn-mana" disabled title="50 gold → +25 mana (max 100)">Buy +25 Mana (50g)<small>मना खरीदें • 50 सोना</small></button>
-            <button type="button" id="stormBtn" class="btn btn-violet" disabled>Ultimate Storm (100 Mana)</button>
+            <button type="button" id="bonusQuizBtn" class="btn btn-ghost" title="Unlimited DOT / ELC bonus quiz (+10g, 0g penalty)">🎯 Bonus Quiz (+10g)</button>
+            <button type="button" id="castleBurstBtn" class="btn btn-gold" disabled title="1000 Gold: Reload 4 Shiv-Tandav bursts (50% max HP each)">Shiv-Tandav (1000g)</button>
+            <div class="repair-group">
+              <button type="button" id="repair100Btn" class="btn btn-emerald" disabled>+100 HP (100g)</button>
+              <button type="button" id="repair200Btn" class="btn btn-emerald" disabled>+200 HP (200g)</button>
+              <button type="button" id="repair500Btn" class="btn btn-emerald" disabled>+500 HP (500g)</button>
+            </div>
+            <button type="button" id="buyManaBtn" class="btn btn-mana" disabled title="100 gold → fill Shakti to 100">Shakti 100 (100g)<small>शक्ति भरें • 100 सोना</small></button>
+            <button type="button" id="stormBtn" class="btn btn-violet" disabled>Ultimate Storm (100 Shakti)</button>
           </div>
         </div>
       </div>
@@ -623,14 +601,14 @@
         </div>
 
         <div class="side-box">
-          <div class="side-title"><span>📚 Subject &amp; Moral Tracker</span></div>
+          <div class="side-title"><span>📚 Subject &amp; Wellbeing Tracker</span></div>
           <div id="masteryList"></div>
         </div>
       </aside>
     </main>
   </section>
 
-  <!-- FULL-SCREEN QUESTION / MORAL EVENT MODAL -->
+  <!-- FULL-SCREEN QUESTION / WELLBEING EVENT MODAL -->
   <div class="modal-wrap" id="questionModal" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-top">
@@ -687,6 +665,7 @@
       <p id="endSummary" style="color:var(--muted); line-height:1.5; margin-bottom:14px;"></p>
       <div id="endSaveStatus" style="font-size:0.86rem; font-weight:800; margin-bottom:18px;"></div>
       <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+        <button type="button" id="retrySaveBtn" class="btn btn-ghost" style="display:none;">Retry Save</button>
         <button type="button" id="endlessBtn" class="btn btn-violet" style="display:none;">Continue Endless Mode</button>
         <button type="button" id="replayMatchBtn" class="btn btn-gold">Play Again</button>
       </div>
