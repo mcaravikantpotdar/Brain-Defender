@@ -310,10 +310,7 @@
       border-color: var(--gold);
       box-shadow: 0 5px 0 rgba(120, 53, 15, 0.7), 0 0 22px rgba(251, 191, 36, 0.24);
     }
-    .tower-card.locked {
-      border-color: rgba(251, 113, 133, 0.72);
-      opacity: 0.72;
-    }
+    .tower-card.locked { border-color: rgba(251, 113, 133, 0.72); opacity: 0.72; }
     .tower-card.castle-card {
       border-color: rgba(251, 191, 36, 0.52);
       background: linear-gradient(180deg, rgba(64, 42, 16, 0.95) 0%, rgba(18, 16, 36, 0.99) 100%);
@@ -385,6 +382,23 @@
       border: 2px solid rgba(56, 189, 248, 0.65);
       box-shadow: 0 0 0 9999px rgba(3, 7, 20, 0.95), 0 32px 90px rgba(0, 0, 0, 0.92);
     }
+
+    #tutorialModal { z-index: 130; }
+    .tutorial-dots { display: flex; gap: 7px; align-items: center; }
+    .tutorial-dot {
+      width: 9px; height: 9px; border-radius: 999px;
+      background: rgba(148, 163, 184, 0.35);
+    }
+    .tutorial-dot.active { background: var(--gold); width: 22px; }
+    .tutorial-card {
+      background: rgba(4, 8, 19, 0.9);
+      border: 1px solid rgba(125, 211, 252, 0.25);
+      border-radius: 16px;
+      padding: 18px;
+      margin: 12px 0 16px;
+    }
+    .tutorial-en { font-size: 1.02rem; line-height: 1.55; color: #f8fafc; margin-bottom: 8px; }
+    .tutorial-hi { font-size: 0.96rem; line-height: 1.55; color: #cbd5e1; }
 
     #savingModal { z-index: 140; background: rgba(2, 6, 16, 0.82); backdrop-filter: blur(6px); }
     .saving-card {
@@ -551,6 +565,7 @@
       </div>
 
       <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <button type="button" id="howToPlayBtn" class="btn btn-ghost" style="padding:6px 10px;">How to Play</button>
         <button type="button" id="muteToggleBtn" class="btn btn-ghost" style="padding:6px 10px;" title="Mute / Unmute SFX">🔊</button>
         <button type="button" id="resetRunBtn" class="btn btn-ghost" style="padding:6px 10px;" title="Start a fresh run">New Game</button>
         <select id="liveLangSelect" title="Switch Language Mode anytime" style="padding:6px 9px; border-radius:9px; background:#040813; color:#fff; border:1px solid var(--border); font-weight:700;">
@@ -571,11 +586,13 @@
 
         <div class="action-bar">
           <div class="hint-text" id="arenaHintText">
-            <strong>8 pads</strong> • <strong>20g base</strong> + <strong>10g/upgrade</strong> (Lv. 1–3 main / Lv. 4–9 Endless) • <strong>Resale: Spend − 10g</strong> • <strong>60s lock</strong> on missed quiz
+            <strong>8 pads</strong> • <strong>20g base</strong> + <strong>10g/upgrade</strong> (Lv. 3 main / Lv. 9 Endless) • <strong>Sell</strong> = Spend − 10g (blocked on 60s lock)
           </div>
           <div class="action-btns">
             <button type="button" id="startWaveBtn" class="btn btn-gold">Start Wave 1</button>
-            <button type="button" id="bonusQuizBtn" class="btn btn-ghost" title="Unlimited DOT / ELC bonus quiz (+10g, 0g penalty)">🎯 Bonus Quiz (+10g)</button>
+            <button type="button" id="targetModeBtn" class="btn btn-ghost" title="Cycle targeting mode for deployed cannons">🎯 Target: First</button>
+            <button type="button" id="sellSelectedBtn" class="btn btn-ghost" title="Sell cannon on selected/hovered pad (also Right-Click or Shift+Click)">💰 Sell Pad</button>
+            <button type="button" id="bonusQuizBtn" class="btn btn-ghost" title="Unlimited DOT / ELC bonus quiz (+10g, 0g penalty)">✨ Bonus (+10g)</button>
             <button type="button" id="castleBurstBtn" class="btn btn-gold" disabled title="1000 Gold: Reload 4 Shiv-Tandav bursts (50% max HP each)">Shiv-Tandav (1000g)</button>
             <div class="repair-group">
               <button type="button" id="repair100Btn" class="btn btn-emerald" disabled>+100 HP (100g)</button>
@@ -607,6 +624,27 @@
       </aside>
     </main>
   </section>
+
+  <!-- 3-CARD BILINGUAL TUTORIAL MODAL -->
+  <div class="modal-wrap" id="tutorialModal" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-top">
+        <h2 id="tutorialTitle" style="font-size:1.18rem; color:var(--gold);">How to Play</h2>
+        <div class="tutorial-dots" id="tutorialDots"></div>
+      </div>
+      <div class="tutorial-card">
+        <div class="tutorial-en" id="tutorialEn"></div>
+        <div class="tutorial-hi" id="tutorialHi"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <button type="button" id="tutorialPrevBtn" class="btn btn-ghost">Back</button>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="tutorialSkipBtn" class="btn btn-ghost">Skip</button>
+          <button type="button" id="tutorialNextBtn" class="btn btn-gold">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- FULL-SCREEN QUESTION / WELLBEING EVENT MODAL -->
   <div class="modal-wrap" id="questionModal" role="dialog" aria-modal="true">
