@@ -247,8 +247,6 @@
     }
     .stat-chip strong { color: var(--gold); font-size: 0.92rem; }
     .stat-chip.timer-chip strong { color: #86efac; }
-    .stat-chip.pulse-up { transform: translateY(-2px) scale(1.04); border-color: var(--emerald); }
-    .stat-chip.pulse-down { transform: translateY(1px) scale(0.98); border-color: var(--rose); }
 
     @keyframes flyInOutUp {
       0% { opacity: 0; transform: translate(-50%, 6px) scale(0.86); }
@@ -296,7 +294,7 @@
     }
 
     .tower-picker {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 10px;
     }
     .tower-card {
       background: linear-gradient(180deg, rgba(24, 41, 84, 0.96) 0%, rgba(10, 19, 42, 0.99) 100%);
@@ -325,12 +323,19 @@
     }
     .tower-card.boosted.selected { border-color: var(--gold); }
     .tower-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; }
-    .tower-card-name { font-weight: 800; font-size: 0.88rem; }
+    .tower-card-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .tower-card-name { font-weight: 800; font-size: 0.87rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .demon-emblem {
+      width: 26px; height: 26px; flex: 0 0 26px;
+      border-radius: 8px; background: rgba(4, 8, 19, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      display: inline-flex; align-items: center; justify-content: center;
+    }
     .tower-card-cost {
       font-size: 0.74rem; font-weight: 800; color: #fde047;
       background: rgba(251, 191, 36, 0.15); padding: 2px 7px; border-radius: 6px; white-space: nowrap;
     }
-    .tower-card-desc { font-size: 0.73rem; color: #cbd5e1; display: block; line-height: 1.32; }
+    .tower-card-desc { font-size: 0.72rem; color: #cbd5e1; display: block; line-height: 1.32; }
     .tower-card-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
     .tower-card-count {
       font-size: 0.7rem; font-weight: 800; padding: 2px 7px; border-radius: 6px;
@@ -457,7 +462,7 @@
       .main-grid { padding: 8px 8px 18px; gap: 10px; }
       .board-card { padding: 8px; gap: 9px; border-radius: 16px; }
       canvas#gameCanvas { border-radius: 11px; }
-      .tower-picker { grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 7px; }
+      .tower-picker { grid-template-columns: repeat(auto-fit, minmax(154px, 1fr)); gap: 7px; }
       .tower-card { padding: 10px; min-height: 64px; }
       .action-bar { flex-direction: column; align-items: stretch; }
       .action-btns { display: grid; grid-template-columns: 1fr 1fr; }
@@ -586,13 +591,13 @@
 
         <div class="action-bar">
           <div class="hint-text" id="arenaHintText">
-            <strong>8 pads</strong> • <strong>20g base</strong> + <strong>10g/upgrade</strong> (Lv. 3 main / Lv. 9 Endless) • <strong>Sell</strong> = Spend − 10g (blocked on 60s lock)
+            <strong>K×2^(w−1)</strong> spawns for installed cannons • <strong>1.0×</strong> match / <strong>0.5×</strong> off-subject • <strong>Bonus:</strong> 10→20→40→80g streak
           </div>
           <div class="action-btns">
             <button type="button" id="startWaveBtn" class="btn btn-gold">Start Wave 1</button>
             <button type="button" id="targetModeBtn" class="btn btn-ghost" title="Cycle targeting mode for deployed cannons">🎯 Target: First</button>
             <button type="button" id="sellSelectedBtn" class="btn btn-ghost" title="Sell cannon on selected/hovered pad (also Right-Click or Shift+Click)">💰 Sell Pad</button>
-            <button type="button" id="bonusQuizBtn" class="btn btn-ghost" title="Unlimited DOT / ELC bonus quiz (+10g, 0g penalty)">✨ Bonus (+10g)</button>
+            <button type="button" id="bonusQuizBtn" class="btn btn-ghost" title="Unlimited DOT / ELC bonus quiz: doubles 10→20→40→80g on streak, 0g penalty">✨ Bonus (1× • 10g)</button>
             <button type="button" id="castleBurstBtn" class="btn btn-gold" disabled title="1000 Gold: Reload 4 Shiv-Tandav bursts (50% max HP each)">Shiv-Tandav (1000g)</button>
             <div class="repair-group">
               <button type="button" id="repair100Btn" class="btn btn-emerald" disabled>+100 HP (100g)</button>
