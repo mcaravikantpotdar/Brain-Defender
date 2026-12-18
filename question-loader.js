@@ -1,18 +1,25 @@
 /* ============================================================================
    BRAIN DEFENDER — QUESTION-LOADER.JS
-   Loads strictly from Multi-Class-Quiz (jsons/<class_name>/<subject_name>/*.json),
-   ignoring local questions.json and deriving subject labels from folder names.
+   Loads manifest.json from Multi-Class-Quiz (with ./manifest.json fallback),
+   normalizes Class 6-12 subjects + Wellbeing gate, and separates non-class
+   tracks (DOT, ELC, etc.) into an unlimited +10g bonus quiz pool.
    ============================================================================ */
 
 export const QUIZ_REPO_OWNER = "mcaravikantpotdar";
 export const QUIZ_REPO_NAME = "Multi-Class-Quiz";
 export const QUIZ_REPO_BRANCH = "main";
-export const REPO_CACHE_KEY = "brain_defender_multi_class_quiz_cache_v1";
+export const REPO_CACHE_KEY = "brain_defender_multi_class_quiz_cache_v2";
 export const REPO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+const BONUS_TRACK_KEYS = new Set(["dot", "elc"]);
 
 export function canonicalSubject(rawVal) {
   const s = String(rawVal || "").toLowerCase().trim();
   if (!s) return "general";
+
+  if (/\b(wellbeing|well-being|well\s*being|wellness|कल्याण)\b/i.test(s)) {
+    return "wellbeing";
+  }
 
   if (/\b(moral|moral\s*education|moral\s*science|value|ethics|civics|नैतिक)\b/i.test(s)) {
     return "moral";
@@ -33,6 +40,10 @@ export function canonicalSubject(rawVal) {
     return "science";
   }
 
+  if (/\b(pol\.?\s*sc\.?|political\s*science|राजनीति)\b/i.test(s)) {
+    return "pol_sc";
+  }
+
   if (/\b(gk|general\s*knowledge|social|sst|history|geography|सामान्य\s*ज्ञान)\b/i.test(s)) {
     return "gk";
   }
@@ -44,7 +55,6 @@ export function canonicalSubject(rawVal) {
     return "grammar";
   }
 
-  // Treat any other folder/subject name directly as its own normalized subject key
   return s.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "general";
 }
 
@@ -54,7 +64,18 @@ export function inferClassFromText(text) {
     String(text || "").match(/\b(1[0-2]|[6-9])(?:th)?\b/i);
   if (!m) return null;
   const n = Number(m[1] || m[0]);
-  return (n >= 6 && n <= 12) ? n : null;
+  return n >= 6 && n <= 12 ? n : null;
+}
+
+function inferTrackKey(path) {
+  const parts = String(path || "").split("/").filter(Boolean);
+  const rootIdx = parts[0]?.toLowerCase() === "jsons" ? 1 : 0;
+  const seg = String(parts[rootIdx] || "").toLowerCase().trim();
+  if (!seg) return null;
+  if (BONUS_TRACK_KEYS.has(seg)) return seg;
+  if (seg === "dot" || seg.startsWith("dot-")) return "dot";
+  if (seg === "elc" || seg.startsWith("elc-")) return "elc";
+  return null;
 }
 
 function inferDifficultyFromIndex(idx, total, explicit) {
@@ -74,20 +95,25 @@ export function normalizeRepoPayload(data, path) {
   const items = Array.isArray(data) ? data : (Array.isArray(data?.questions) ? data.questions : []);
   if (!items.length) return [];
 
-  // Expected layout: jsons/<class_name>/<subject_name>/<chapter_wise_json_files.json>
   const parts = String(path || "").split("/").filter(Boolean);
   const hasJsonsRoot = parts[0]?.toLowerCase() === "jsons";
   const classSegment = hasJsonsRoot ? parts[1] : parts[0];
   const subjectSegment = hasJsonsRoot ? parts[2] : parts[1];
 
+  const trackKey = inferTrackKey(path);
+  const isBonus = Boolean(trackKey);
+
   const meta = data?.metadata || {};
   const metaNote = `${meta.note || ""} ${meta.chapter_title || ""} ${meta.topic || ""}`;
-  const inferredClass =
-    inferClassFromText(classSegment || "") ||
-    inferClassFromText(path) ||
-    inferClassFromText(metaNote) ||
-    Number(meta.class) ||
-    10;
+  const inferredClass = isBonus
+    ? null
+    : (
+        inferClassFromText(classSegment || "") ||
+        inferClassFromText(path) ||
+        inferClassFromText(metaNote) ||
+        Number(meta.class) ||
+        null
+      );
 
   const chapterName =
     meta.topic ||
@@ -95,12 +121,15 @@ export function normalizeRepoPayload(data, path) {
     parts[parts.length - 1]?.replace(/\.json$/i, "") ||
     "Chapter";
 
-  const subjectLabel =
-    (subjectSegment && !/\.json$/i.test(subjectSegment) ? subjectSegment.trim() : "") ||
-    (typeof meta.subject === "string" && meta.subject.trim()) ||
-    chapterName;
+  const subjectLabel = isBonus
+    ? trackKey.toUpperCase()
+    : (
+        (subjectSegment && !/\.json$/i.test(subjectSegment) ? subjectSegment.trim() : "") ||
+        (typeof meta.subject === "string" && meta.subject.trim()) ||
+        chapterName
+      );
 
-  const normalizedSubject = canonicalSubject(subjectLabel);
+  const normalizedSubject = isBonus ? trackKey : canonicalSubject(subjectLabel);
   const letterOrder = ["a", "b", "c", "d"];
   const out = [];
 
@@ -142,8 +171,10 @@ export function normalizeRepoPayload(data, path) {
     if (enOpts.length < 2) return;
 
     out.push({
-      id: `MCQ-${inferredClass}-${normalizedSubject}-${raw.question_id || raw.id || idx + 1}-${idx}`,
+      id: `MCQ-${isBonus ? "BONUS" : inferredClass}-${normalizedSubject}-${raw.question_id || raw.id || idx + 1}-${idx}`,
       class: inferredClass,
+      isBonus,
+      track: trackKey,
       subject: normalizedSubject,
       subjectLabel,
       chapter: chapterName,
@@ -171,8 +202,8 @@ export function normalizeRepoPayload(data, path) {
 async function readQuizRepoManifestPaths() {
   const stamp = Date.now();
   const urls = [
-    `./manifest.json?t=${stamp}`,
-    `https://raw.githubusercontent.com/${QUIZ_REPO_OWNER}/${QUIZ_REPO_NAME}/${QUIZ_REPO_BRANCH}/manifest.json?t=${stamp}`
+    `https://raw.githubusercontent.com/${QUIZ_REPO_OWNER}/${QUIZ_REPO_NAME}/${QUIZ_REPO_BRANCH}/manifest.json?t=${stamp}`,
+    `./manifest.json?t=${stamp}`
   ];
 
   for (const url of urls) {
@@ -203,9 +234,8 @@ async function listQuizRepoJsonPathsViaTree() {
   const payload = await resp.json();
   if (!Array.isArray(payload?.tree)) return [];
 
-  // Strict directory pattern: jsons/<class_name>/<subject_name>/<chapter_wise_json_files.json>
   return payload.tree
-    .filter(node => node.type === "blob" && /^jsons\/[^/]+\/[^/]+\/[^/]+\.json$/i.test(node.path))
+    .filter(node => node.type === "blob" && /^jsons\/[^/]+\/[^/]+\/.+\.json$/i.test(node.path))
     .map(node => node.path);
 }
 
@@ -229,10 +259,7 @@ export async function fetchGitHubClassQuestions(forceRefresh = false) {
   if (jsonPaths.length === 0) {
     try {
       jsonPaths = await listQuizRepoJsonPathsViaTree();
-    } catch (err) {
-      if (String(err?.message || "").startsWith("RATE_LIMITED_") && staleCachedItems.length > 0) {
-        return staleCachedItems;
-      }
+    } catch (_) {
       return staleCachedItems;
     }
   }
@@ -264,26 +291,25 @@ export async function fetchGitHubClassQuestions(forceRefresh = false) {
   return staleCachedItems;
 }
 
-export async function loadCombinedQuestionBank(forceRefresh = false, isDemo = false) {
-  let repoItems = [];
+export async function loadCombinedQuestionBank(forceRefresh = false) {
+  let allItems = [];
   try {
-    repoItems = await fetchGitHubClassQuestions(forceRefresh);
+    allItems = await fetchGitHubClassQuestions(forceRefresh);
   } catch (_) {
-    repoItems = [];
+    allItems = [];
   }
 
-  window.__BD_DEBUG__ = {
-    questions: repoItems,
-    repoItems,
-    baseItems: []
-  };
+  const classQuestions = allItems.filter(q => !q.isBonus && Number.isFinite(Number(q.class)));
+  const bonusQuestions = allItems.filter(q => q.isBonus);
 
   return {
-    questions: repoItems,
-    repoLoadedCount: repoItems.length,
-    repoSyncLabel: repoItems.length > 0
-      ? `Multi-Class-Quiz: ${repoItems.length} Qs`
-      : "Multi-Class-Quiz: 0 Qs"
+    questions: classQuestions,
+    bonusQuestions,
+    repoLoadedCount: classQuestions.length,
+    bonusLoadedCount: bonusQuestions.length,
+    repoSyncLabel: classQuestions.length > 0
+      ? `Bank: ${classQuestions.length} Qs (+${bonusQuestions.length} Bonus)`
+      : "Bank: 0 Qs"
   };
 }
 
